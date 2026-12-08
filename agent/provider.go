@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/Autumn-27/artex/secretenv"
 	"io"
 	"log"
 	"net/http"
@@ -144,8 +145,8 @@ func compactionConfig(windowTokens int) *compaction.Config {
 //	ANTHROPIC_API_KEY / OPENAI_API_KEY         = credentials
 func FromEnv() (Config, bool) {
 	prov := os.Getenv("ARTEX_LLM_PROVIDER")
-	anthKey := os.Getenv("ANTHROPIC_API_KEY")
-	oaiKey := os.Getenv("OPENAI_API_KEY")
+	anthKey := secretenv.Get("ANTHROPIC_API_KEY")
+	oaiKey := secretenv.Get("OPENAI_API_KEY")
 
 	if prov == "" {
 		switch {
@@ -161,7 +162,7 @@ func FromEnv() (Config, bool) {
 	c := Config{
 		BaseURL: os.Getenv("ARTEX_LLM_BASE_URL"),
 		Model:   os.Getenv("ARTEX_LLM_MODEL"),
-		Proxy:   strings.TrimSpace(os.Getenv("ARTEX_LLM_PROXY")),
+		Proxy:   strings.TrimSpace(secretenv.Get("ARTEX_LLM_PROXY")),
 		// 默认流式;ARTEX_LLM_STREAM=false/0/off 显式关闭走非流式。
 		Stream: !isFalsy(os.Getenv("ARTEX_LLM_STREAM")),
 	}
@@ -258,10 +259,21 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
+	apiKey := c.APIKey
+	if apiKey == "" {
+		// The SDK falls back to ANTHROPIC_API_KEY / OPENAI_API_KEY from os.Getenv,
+		// but those are scrubbed from the environment at startup (secretenv), so
+		// resolve the same fallback here from the snapshot.
+		if c.Format == llm.FormatAnthropic || c.Format == "" {
+			apiKey = secretenv.Get("ANTHROPIC_API_KEY")
+		} else {
+			apiKey = secretenv.Get("OPENAI_API_KEY")
+		}
+	}
 	lc := llm.Config{
 		Format:     c.Format,
 		BaseURL:    c.BaseURL,
-		APIKey:     c.APIKey,
+		APIKey:     apiKey,
 		Model:      c.Model,
 		HTTPClient: client,
 	}

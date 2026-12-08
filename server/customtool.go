@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"github.com/Autumn-27/artex/execpriv"
 	"io"
 	"log"
 	"net/http"
@@ -160,7 +161,12 @@ func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
-	tc := &actool.ToolContext{WorkingDir: s.m.dir} // run in the project dir, like a real call
+	// Run in a dedicated agent-style working dir (not the data root, which is
+	// platform-internal and root-only under the exec sandbox), as the chat uid.
+	testDir := filepath.Join(s.m.dir, "sessions", "tool-test")
+	_ = os.MkdirAll(testDir, 0o755)
+	home := execpriv.PrepareTaskDirs(s.m.dir, execpriv.DefaultUID, testDir)
+	tc := &actool.ToolContext{WorkingDir: testDir, Env: execpriv.Env(execpriv.DefaultUID, home)}
 	var res actool.Result
 	switch req.Kind {
 	case "command":
@@ -421,9 +427,14 @@ func execPython(ctx context.Context, interp, key, code string, params map[string
 	}
 	f.Close()
 
+	// The script runs under the session's sandbox uid (when on), so it must be
+	// able to read the file the server just created (0600 by CreateTemp).
+	_ = os.Chmod(tmp, 0o644)
+
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	c := exec.CommandContext(runCtx, interp, tmp)
+	name, args := execpriv.Wrap(interp, []string{tmp})
+	c := exec.CommandContext(runCtx, name, args...)
 	c.Dir = workDir
 	c.Env = append(os.Environ(), sessionEnv...) // 会话代理 env
 	for k, v := range params {                  // 标量参数镜像成 TOOL_<NAME>
@@ -538,12 +549,31 @@ func identity(s string) string { return s }
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // renderTemplate replaces {name} placeholders with each param's rendered value.
+//
+// It renders in a single left-to-right pass and never rescans a substituted value.
+// The old per-parameter strings.ReplaceAll loop expanded a value that itself
+// contained another placeholder a second time, inside the first value's shell
+// quotes: with a="{b}" and b="; id", `cmd {a} {b}` became `cmd ”; id” '; id'`,
+// which runs `id` (depending on map iteration order). A `{` that does not start a
+// known placeholder is copied as is, so literal braces render unchanged.
 func renderTemplate(tmpl string, params map[string]any, quote func(string) string) string {
-	out := tmpl
-	for k, v := range params {
-		out = strings.ReplaceAll(out, "{"+k+"}", quote(valToStr(v)))
+	var b strings.Builder
+	b.Grow(len(tmpl))
+	for i := 0; i < len(tmpl); {
+		if tmpl[i] == '{' {
+			if j := strings.IndexByte(tmpl[i+1:], '}'); j >= 0 {
+				name := tmpl[i+1 : i+1+j]
+				if v, ok := params[name]; ok {
+					b.WriteString(quote(valToStr(v)))
+					i += j + 2
+					continue
+				}
+			}
+		}
+		b.WriteByte(tmpl[i])
+		i++
 	}
-	return out
+	return b.String()
 }
 
 // valToStr renders a param value: scalars as-is, arrays/objects as compact JSON.

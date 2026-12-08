@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"fmt"
+	"github.com/Autumn-27/artex/execpriv"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/db"
@@ -27,7 +29,25 @@ func connectMCP(ctx context.Context, m *db.MCPServer) (mcpClient, error) {
 		if m.Command == "" {
 			return nil, fmt.Errorf("stdio transport is missing a command")
 		}
-		return mcp.NewStdioClient(ctx, m.Name, m.Command, jsonStrMap(m.Env), jsonStrSlice(m.Args)...)
+		// Sandbox (Docker/root only): stdio MCP servers run under their own
+		// unprivileged uid (not root, not a task's or chat's uid), so an MCP
+		// definition an agent created cannot read the platform's secrets, and agent
+		// shells cannot read the MCP processes' environment.
+		env := jsonStrMap(m.Env)
+		cmd, args := m.Command, jsonStrSlice(m.Args)
+		if execpriv.Enabled() {
+			if env == nil {
+				env = map[string]string{}
+			}
+			for _, kv := range execpriv.Env(execpriv.MCPUID, "") {
+				k, v, _ := strings.Cut(kv, "=")
+				if v != "" {
+					env[k] = v
+				}
+			}
+			cmd, args = execpriv.Wrap(cmd, args)
+		}
+		return mcp.NewStdioClient(ctx, m.Name, cmd, env, args...)
 	case "http":
 		if m.URL == "" {
 			return nil, fmt.Errorf("http transport is missing a URL")

@@ -5,9 +5,11 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Autumn-27/artex/secretenv"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -135,7 +137,7 @@ func SkillDir() string {
 // instead of silently connecting to a wrong default. source describes where the
 // DSN came from (for startup logging).
 func PostgresDSN() (dsn, source string, err error) {
-	if v := strings.TrimSpace(os.Getenv("ARTEX_PG_DSN")); v != "" {
+	if v := strings.TrimSpace(secretenv.Get("ARTEX_PG_DSN")); v != "" {
 		return v, "environment variable ARTEX_PG_DSN", nil
 	}
 	db := Load().Database
@@ -177,11 +179,15 @@ func (d Database) buildDSN() string {
 	return u.String()
 }
 
+var kvPassword = regexp.MustCompile(`(?i)(password\s*=\s*)('(?:[^'\\]|\\.)*'|\S+)`)
+
 // String is a redacted view of the resolved DSN (password masked) for logging.
 func Redact(dsn string) string {
 	u, err := url.Parse(dsn)
-	if err != nil {
-		return dsn
+	if err != nil || u.Scheme == "" {
+		// libpq keyword/value form ("host=… password=…") parses without error but
+		// has no URL user info: mask the password keyword instead.
+		return kvPassword.ReplaceAllString(dsn, "${1}****")
 	}
 	if u.User != nil {
 		if _, hasPw := u.User.Password(); hasPw {

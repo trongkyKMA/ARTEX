@@ -1,0 +1,51 @@
+#!/bin/sh
+# artex-exec <program> [args...]
+#
+# Privilege-dropping launcher for everything the AI agents start (Bash via the
+# PATH shim, custom script tools, stdio MCP servers). See execpriv/execpriv.go.
+#
+# The ARTEX server runs as root in the container; the agents' processes must not:
+# a target page can prompt-inject an agent into running commands
+# (GHSA-9fqx-7xv3-gj58 class). As an unprivileged uid they cannot read the JWT
+# signing key, the MITM CA key, other tasks' working directories, transcripts or
+# recorded traffic, and cannot plant files that later tasks would load.
+#
+#   ARTEX_EXEC_UID   uid/gid to run as (>= 10000; default 10001). Set by the server.
+#   ARTEX_EXEC_HOME  HOME for the process (default /tmp/artex-exec-<uid>).
+#   ARTEX_EXEC_CAPS  capabilities kept for scanning (default net_raw, so nmap -sS/-O
+#                    and ping keep working). Set to "" to drop all.
+set -eu
+
+# Already unprivileged (nested shell, or the sandbox is off): run as is.
+if [ "$(id -u)" != "0" ]; then
+	exec "$@"
+fi
+
+uid="${ARTEX_EXEC_UID:-10001}"
+case "$uid" in '' | *[!0-9]*) uid=10001 ;; esac
+if [ "$uid" -lt 10000 ]; then uid=10001; fi
+
+home="${ARTEX_EXEC_HOME:-}"
+case "$home" in /*) ;; *) home="/tmp/artex-exec-$uid" ;; esac
+if [ ! -d "$home" ]; then
+	mkdir -p "$home"
+	chown "$uid:$uid" "$home"
+	chmod 700 "$home"
+fi
+
+caps="${ARTEX_EXEC_CAPS-net_raw}"
+case "$caps" in *[!a-z_,]*) caps="" ;; esac
+
+export HOME="$home" USER=artex LOGNAME=artex
+unset ARTEX_EXEC_UID ARTEX_EXEC_HOME ARTEX_EXEC_CAPS
+
+if [ -n "$caps" ]; then
+	plus=$(printf '%s' "$caps" | sed 's/[^,][^,]*/+&/g')
+	# nmap only uses raw sockets as non-root when told it may.
+	export NMAP_PRIVILEGED=1
+	exec setpriv --reuid="$uid" --regid="$uid" --clear-groups \
+		--inh-caps="-all,$plus" --ambient-caps="-all,$plus" --bounding-set="-all,$plus" \
+		--no-new-privs -- "$@"
+fi
+exec setpriv --reuid="$uid" --regid="$uid" --clear-groups \
+	--inh-caps=-all --bounding-set=-all --no-new-privs -- "$@"

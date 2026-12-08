@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Autumn-27/artex/secretenv"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 )
@@ -75,7 +75,7 @@ func setUpdateAuth(req *http.Request) {
 		!strings.HasPrefix(strings.ToLower(u.EscapedPath()), strings.ToLower("/repos/"+Repo+"/releases/")) {
 		return
 	}
-	if token := strings.TrimSpace(os.Getenv(GitHubTokenEnv)); token != "" {
+	if token := strings.TrimSpace(secretenv.Get(GitHubTokenEnv)); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 }

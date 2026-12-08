@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"github.com/Autumn-27/artex/secretenv"
 	"log"
 	"net"
 	"net/http"
@@ -46,7 +47,7 @@ func (s *Server) initSetupToken(keyDir string) {
 			return // already initialised: no setup token needed
 		}
 	}
-	tok := strings.TrimSpace(os.Getenv("ARTEX_SETUP_TOKEN"))
+	tok := strings.TrimSpace(secretenv.Get("ARTEX_SETUP_TOKEN"))
 	if tok == "" {
 		buf := make([]byte, 24)
 		if _, err := rand.Read(buf); err != nil {

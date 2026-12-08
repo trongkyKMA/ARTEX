@@ -68,3 +68,11 @@ func BuildReviewInput(ctx context.Context, tool string, arguments json.RawMessag
 	}
 	return in, nil
 }
+
+// ReviewWorkingDirectory returns the working directory bound to ctx by
+// WithReviewContext / WithReviewWorkingDirectory ("" when none). The platform's
+// file-tool path guard resolves relative tool paths against it.
+func ReviewWorkingDirectory(ctx context.Context) string {
+	env, _ := ctx.Value(reviewContextKey{}).(reviewEnvironment)
+	return env.workingDir
+}

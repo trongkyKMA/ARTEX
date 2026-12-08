@@ -129,12 +129,23 @@ func extractToken(r *http.Request) string {
 	return ""
 }
 
+// Limits for the unauthenticated /api/auth/* endpoints (small JSON bodies only).
+const (
+	maxUnauthBodyBytes = 16 << 10
+	unauthReadTimeout  = 30 * time.Second
+)
+
 // requireAuth wraps h with JWT validation.
 // /api/auth/* and /api/health are exempt.
 func (s *Server) requireAuth(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" {
+			// Unauthenticated: cap the body and the time to send it, so a client
+			// without a token cannot stream an endless JSON string into decode()
+			// (memory exhaustion) or trickle bytes to hold connections open.
+			r.Body = http.MaxBytesReader(w, r.Body, maxUnauthBodyBytes)
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(unauthReadTimeout))
 			h.ServeHTTP(w, r)
 			return
 		}
@@ -320,12 +331,14 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, "Malformed request")
-		return
-	}
+	// Check the lockout before reading the body, so a locked-out client gets no
+	// further work out of the server.
 	if s.login.blocked(r) {
 		writeErr(w, 429, "Too many failed login attempts, please try again later")
+		return
+	}
+	if err := decode(r, &req); err != nil {
+		writeErr(w, 400, "Malformed request")
 		return
 	}
 	if req.Username != "ARTEX" {

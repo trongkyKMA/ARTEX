@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"github.com/Autumn-27/artex/execpriv"
 	"os"
 	"path/filepath"
 	"time"
@@ -113,6 +114,9 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	// Isolates file writes across conversations, mirroring how workers use i<intentID>/.
 	sessionWorkDir := filepath.Join(c.workDir, "sessions", sessionID)
 	_ = os.MkdirAll(sessionWorkDir, 0o755)
+	// Sandbox (Docker/root only): chat shells run as the shared chat uid with a
+	// per-session HOME. No-op when the exec sandbox is off.
+	chatHome := execpriv.PrepareTaskDirs(c.workDir, execpriv.DefaultUID, sessionWorkDir)
 	ctx = intercept.WithReviewWorkingDirectory(ctx, sessionWorkDir)
 
 	// Pure assistant: DefaultTools as the base; AugmentTools layers in the key's
@@ -145,7 +149,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		DeepSeekSearchAPIKey:  ws.DeepSeekAPIKey,
 		DeepSeekSearchModel:   ws.DeepSeekModel,
 		WebSearchProxy:        ws.Proxy,
-		BashEnv:               proxyEnv(c.proxyAddr, c.proxyCACert), // Bash 子命令默认走代理+信任 CA
+		BashEnv:               withExecEnv(proxyEnv(c.proxyAddr, c.proxyCACert), execpriv.Env(execpriv.DefaultUID, chatHome)), // Bash 子命令默认走代理+信任 CA
 		WorkingDir:            sessionWorkDir,
 		MaxTurns:              maxTurns,
 		MaxDuration:           maxDuration,

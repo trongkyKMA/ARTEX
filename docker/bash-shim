@@ -1,0 +1,5 @@
+#!/bin/sh
+# Installed as /usr/local/lib/artex/shim/bash, first on the server's PATH. The
+# agent SDK starts every shell as plain "bash"; this routes it through the
+# privilege-dropping launcher. Inside an already-dropped shell it is a pass-through.
+exec /usr/local/bin/artex-exec /bin/bash "$@"

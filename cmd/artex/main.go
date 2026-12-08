@@ -7,6 +7,8 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"github.com/Autumn-27/artex/execpriv"
+	"github.com/Autumn-27/artex/secretenv"
 	"log"
 	"net/http"
 	"os"
@@ -57,6 +59,12 @@ func run() int {
 		proxy   = flag.String("proxy", "127.0.0.1:8788", "traffic recording proxy address (empty to disable)")
 	)
 	flag.Parse()
+
+	// Agent/platform separation (GHSA-9fqx-7xv3-gj58 class): take the secrets out
+	// of the environment before anything can start a child process. Code that
+	// needs them (DSN, setup token, LLM keys, update token) reads the snapshot
+	// through secretenv.Get.
+	scrubbed := secretenv.Scrub()
 
 	// hand the build version to the server package so GET /api/health can report it
 	// to the frontend top bar.
@@ -112,7 +120,19 @@ func run() int {
 		skillDir = abs
 	}
 	log.Printf("[config] skill directory: %s", skillDir)
-	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir())
+	kd := keyDir()
+	srv := server.New(ctx, mgr, skillDir, *dataDir, kd)
+
+	if len(scrubbed) > 0 {
+		log.Printf("[security] removed %d secret variable(s) from the environment agent processes inherit", len(scrubbed))
+	}
+	execpriv.SetProtection(execpriv.Protection{DataDir: *dataDir, Secrets: platformSecrets(kd, cfgPath)})
+	execpriv.LockDataDir(*dataDir)
+	if execpriv.Enabled() {
+		log.Printf("[security] exec sandbox on: agent shells run as per-task unprivileged uids via %s", execpriv.WrapperPath)
+	} else {
+		log.Printf("[security] exec sandbox off (needs Linux, root and %s, e.g. the Docker image): agent shells run as this process's user; only the file-tool path guard and environment scrubbing apply", execpriv.WrapperPath)
+	}
 	httpSrv := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(),
@@ -157,6 +177,20 @@ func shutdownContext(signalCtx context.Context) (context.Context, context.Cancel
 		}
 	}()
 	return ctx, shutdown
+}
+
+// platformSecrets lists what agents' file tools must never read or write: the key
+// directory when it is a dedicated one (else just the key files in the base dir,
+// which also holds skills/ and, by default, data/), and the config file.
+func platformSecrets(kd, cfgPath string) []string {
+	out := []string{cfgPath}
+	base, _ := filepath.Abs(config.BaseDir())
+	if abs, err := filepath.Abs(kd); err == nil && abs != base {
+		out = append(out, abs)
+	} else {
+		out = append(out, filepath.Join(kd, "jwt.key"), filepath.Join(kd, "setup.token"))
+	}
+	return out
 }
 
 // keyDir is where jwt.key and setup.token live. Default: the base dir next to the

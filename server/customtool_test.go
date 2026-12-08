@@ -185,3 +185,30 @@ func TestHTTPToolTruncatesLargeBody(t *testing.T) {
 		t.Fatalf("oversized http body was not truncated: len=%d", len(out))
 	}
 }
+
+// A substituted value must never be expanded again: with a="{b}" and b="; id" the
+// old per-parameter ReplaceAll loop could render `cmd ”; id” '; id'` (runs id).
+func TestRenderTemplateDoesNotExpandSubstitutedValues(t *testing.T) {
+	params := map[string]any{"a": "{b}", "b": "; id"}
+	want := `cmd '{b}' '; id'`
+	for i := 0; i < 200; i++ {
+		if got := renderTemplate("cmd {a} {b}", params, shellQuote); got != want {
+			t.Fatalf("iteration %d: got %q want %q", i, got, want)
+		}
+	}
+}
+
+func TestRenderTemplateLiteralBraces(t *testing.T) {
+	params := map[string]any{"a": "x"}
+	cases := map[string]string{
+		"{{a}}":       "{x}",
+		"{unknown} {": "{unknown} {",
+		"a}{a":        "a}{a",
+		"{a}{a}":      "xx",
+	}
+	for in, want := range cases {
+		if got := renderTemplate(in, params, identity); got != want {
+			t.Errorf("renderTemplate(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -78,7 +78,13 @@ func pathInt(r *http.Request, name string) (int64, bool) {
 	return n, err == nil
 }
 
-func decode(r *http.Request, v any) error { return json.NewDecoder(r.Body).Decode(v) }
+// maxJSONBodyBytes bounds every JSON request decoded through decode(). Handlers
+// that accept larger payloads (uploads) read r.Body themselves with their own cap.
+const maxJSONBodyBytes = 32 << 20
+
+func decode(r *http.Request, v any) error {
+	return json.NewDecoder(io.LimitReader(r.Body, maxJSONBodyBytes)).Decode(v)
+}
 
 // ---------- tasks (delete) ----------
 

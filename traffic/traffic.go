@@ -175,10 +175,15 @@ type Traffic struct {
 // Open initializes the traffic tree, blob store and SQLite index under dir.
 func Open(dir, addr string) (*Traffic, error) {
 	for _, d := range []string{dir, filepath.Join(dir, "_index"), filepath.Join(dir, "_blobs"), filepath.Join(dir, "_ca")} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
 	}
+	// Recorded traffic holds target credentials and session tokens, and _ca holds
+	// the MITM CA private key: keep the whole tree private to the server user
+	// (existing installs were created 0755).
+	_ = os.Chmod(dir, 0o700)
+	_ = os.Chmod(filepath.Join(dir, "_ca"), 0o700)
 	// busy_timeout is a per-connection setting, so it belongs in the DSN rather
 	// than in a one-off Exec: the pool opens connections on demand, and an Exec
 	// only configures whichever one happened to serve it — leaving every other
@@ -210,6 +215,11 @@ func Open(dir, addr string) (*Traffic, error) {
 		db.Close()
 		return nil, err
 	}
+	// go-mitmproxy writes the CA private key (mitmproxy-ca.pem) with os.Create
+	// (0644). Restrict it, and publish only the certificate where the agents'
+	// tools can read it (they need it to trust the re-signed HTTPS certificates).
+	_ = os.Chmod(filepath.Join(dir, "_ca", "mitmproxy-ca.pem"), 0o600)
+	t.publishCACert()
 	// Upstream selection. By default (no global egress proxy set) targets are
 	// dialed DIRECTLY: go-mitmproxy's own default upstream uses
 	// http.ProxyFromEnvironment, so an HTTP_PROXY/HTTPS_PROXY in the environment
@@ -350,9 +360,43 @@ func ValidateProxyURL(raw string) (*url.URL, error) {
 }
 
 // CACertPath returns the PEM CA cert clients must trust to verify HTTPS through
-// the MITM proxy (go-mitmproxy writes it here on first start).
+// the MITM proxy: the public copy next to the data directory's other agent-visible
+// files (the traffic tree itself is private), or the original when it could not be
+// published.
 func (t *Traffic) CACertPath() string {
+	if pub := t.publicCACertPath(); pub != "" {
+		if _, err := os.Stat(pub); err == nil {
+			return pub
+		}
+	}
 	return filepath.Join(t.dir, "_ca", "mitmproxy-ca-cert.pem")
+}
+
+// publicCACertPath is <data>/public/mitmproxy-ca-cert.pem for the usual layout
+// (<data>/traffic), "" otherwise.
+func (t *Traffic) publicCACertPath() string {
+	return filepath.Join(filepath.Dir(filepath.Clean(t.dir)), "public", "mitmproxy-ca-cert.pem")
+}
+
+// publishCACert copies the CA certificate (never the key) to publicCACertPath,
+// world-readable so dropped-privilege agent processes can trust it.
+func (t *Traffic) publishCACert() {
+	src := filepath.Join(t.dir, "_ca", "mitmproxy-ca-cert.pem")
+	b, err := os.ReadFile(src)
+	if err != nil || !strings.Contains(string(b), "BEGIN CERTIFICATE") || strings.Contains(string(b), "PRIVATE KEY") {
+		return
+	}
+	dst := t.publicCACertPath()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return
+	}
+	_ = os.Chmod(filepath.Dir(dst), 0o755)
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return
+	}
+	_ = os.Chmod(tmp, 0o644)
+	_ = os.Rename(tmp, dst)
 }
 
 // Start runs the proxy (blocking); run in a goroutine.

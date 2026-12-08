@@ -18,6 +18,10 @@ import (
 //go:embed all:webui/dist
 var webuiDist embed.FS
 
+const webuiCSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; " +
+	"base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
 // webuiHandler serves the embedded SPA. Public (no JWT) — auth is enforced
 // client-side and on /api. Serves the exported per-route index.html files and
 // falls back to index.html so client-side routing still resolves unknown paths.
@@ -30,7 +34,11 @@ func (s *Server) webuiHandler() http.Handler {
 		// Security: the UI is fully live when framed (token in localStorage), so
 		// forbid framing to prevent clickjacking; also disable MIME sniffing.
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		// CSP: the static export needs inline scripts (Next RSC payload, theme boot),
+		// so script-src keeps 'unsafe-inline'. The rest still contains a future XSS:
+		// no external scripts, no fetch/XHR/beacon to other origins (the JWT lives in
+		// localStorage), no remote images (agent-output beacons), no <base> hijack.
+		w.Header().Set("Content-Security-Policy", webuiCSP)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		p := strings.TrimPrefix(path.Clean(r.URL.Path), "/")

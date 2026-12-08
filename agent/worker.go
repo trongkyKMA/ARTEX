@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Autumn-27/artex/execpriv"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -285,7 +286,28 @@ func ensureRunDir(base string, taskID, intentID int64) string {
 		dir = filepath.Join(dir, "i"+strconv.FormatInt(intentID, 10))
 	}
 	_ = os.MkdirAll(dir, 0o755)
+	// Sandbox (Docker/root only): the task dir and this run dir belong to the
+	// task's own uid, mode 0700, so other tasks' shells cannot read or plant files
+	// here. No-op when the exec sandbox is off.
+	taskDir := filepath.Join(base, "tasks", strconv.FormatInt(taskID, 10))
+	execpriv.PrepareTaskDirs(base, execpriv.TaskUID(taskID), taskDir, dir)
 	return dir
+}
+
+// taskExecEnv is the environment that makes the exec wrapper run this task's
+// shells as the task's uid with a private HOME (<task dir>/.home, never shared
+// across tasks, so nothing planted there reaches another engagement).
+func taskExecEnv(base string, taskID int64) []string {
+	taskDir := filepath.Join(base, "tasks", strconv.FormatInt(taskID, 10))
+	return execpriv.Env(execpriv.TaskUID(taskID), filepath.Join(taskDir, ".home"))
+}
+
+// withExecEnv layers the exec-sandbox variables onto an agent's Bash env.
+func withExecEnv(env, execEnv []string) []string {
+	if len(execEnv) == 0 {
+		return env
+	}
+	return append(append([]string(nil), env...), execEnv...)
 }
 
 // cmdOutDir is the SDK large-tool-output spill dir under an agent's run dir.
@@ -456,7 +478,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		DeepSeekSearchModel:   w.webSearch.DeepSeekModel,
 		WebSearchProxy:        w.webSearch.Proxy,
 		// Bash 子命令的 HTTP 默认走记录代理 + 信任其 CA（工具无需 -x/-k）。
-		BashEnv:    proxyEnv(w.proxyAddr, w.proxyCACert),
+		BashEnv:    withExecEnv(proxyEnv(w.proxyAddr, w.proxyCACert), taskExecEnv(w.workDir, taskID)),
 		WorkingDir: runDir,
 		MaxTurns:   w.maxTurns, // 0 = unlimited (configurable in agent management)
 		// 墙钟预算,轮边界判,不打断半路;0 = 不限。有任务级 deadline 时夹逼到 min(自身预算,

@@ -10,10 +10,12 @@ package guard
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"regexp"
 	"sync"
 	"time"
 
+	"github.com/Autumn-27/artex/execpriv"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/norma/hook"
 )
@@ -73,6 +75,13 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 		}
 		_ = json.Unmarshal(ev.Input, &in)
 		cmd = in.Text
+	}
+	// Platform boundary for the in-process file tools (they run as the server's
+	// user, so OS permissions do not stop them): never let an agent read the
+	// platform's keys/config/internal data or write outside its working
+	// directory. Code-owned, so it cannot be disabled through intercept rules.
+	if reason := execpriv.CheckFileTool(ev.ToolName, ev.Input, intercept.ReviewWorkingDirectory(ctx)); reason != "" {
+		return g.block(ev.ToolName, systemBlockMessage(reason), "")
 	}
 	g.record(ev.ToolName, "allow", "", cmd)
 	return g.applyIntercept(ctx, ev)
@@ -159,8 +168,17 @@ var reBlocked = regexp.MustCompile(`(?i)\b(403|forbidden|waf|blocked|rate.?limit
 // postToolUse is the Observer failure-attribution hook (G5): it classifies tool
 // results into blocked / error / ok so the planner can change strategy instead
 // of giving up at a WAF.
-func (g *Guard) postToolUse(_ context.Context, ev hook.Event) hook.Result {
-	if ev.ToolName != "Bash" {
+func (g *Guard) postToolUse(ctx context.Context, ev hook.Event) hook.Result {
+	switch ev.ToolName {
+	case "Write", "Edit", "MultiEdit", "NotebookEdit":
+		// Files the in-process tools create belong to the server user; hand them
+		// to the task's sandbox uid so the task's shell can keep working on them.
+		if !ev.IsError {
+			fixOwnership(ctx, ev.Input)
+		}
+		return hook.Result{}
+	case "Bash":
+	default:
 		return hook.Result{}
 	}
 	class := "ok"
@@ -174,6 +192,32 @@ func (g *Guard) postToolUse(_ context.Context, ev hook.Event) hook.Result {
 	g.attrib[class]++
 	g.mu.Unlock()
 	return hook.Result{}
+}
+
+func fixOwnership(ctx context.Context, input []byte) {
+	if !execpriv.Enabled() {
+		return
+	}
+	wd := intercept.ReviewWorkingDirectory(ctx)
+	if wd == "" {
+		return
+	}
+	var in struct {
+		FilePath     string `json:"file_path"`
+		NotebookPath string `json:"notebook_path"`
+	}
+	_ = json.Unmarshal(input, &in)
+	p := in.FilePath
+	if p == "" {
+		p = in.NotebookPath
+	}
+	if p == "" {
+		return
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(wd, p)
+	}
+	execpriv.OwnLike(wd, filepath.Clean(p))
 }
 
 // Attributions returns failure-attribution counts (Observer / G5).

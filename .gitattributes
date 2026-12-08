@@ -1,2 +1,4 @@
 *.bat text eol=crlf
 *.sh  text eol=lf
+docker/artex-exec text eol=lf
+docker/bash-shim text eol=lf
