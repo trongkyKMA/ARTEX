@@ -59,7 +59,7 @@ Phạm vi agent: Worker, Planner, Main và các chat agent.
 Pattern:
 
 ```
-(?i)(?:^|[\s;&|"'(\x60]|\\n)(?:hydra|xhydra|medusa|ncrack|patator|crowbar|brutespray|kerbrute|legba)\s
+(?i)(?:^|"command"\s*:\s*"|[;&|(\x60]\s*|\\n\s*|\bsudo\s+|\btimeout\s+\d+[smh]?\s+|\bnohup\s+|\bexec\s+|\[\s*\\?["'])(?:/[\w./-]*/)?(?:hydra|xhydra|medusa|ncrack|patator|crowbar|brutespray|kerbrute|legba)(?:\s|\\?["'])
 ```
 
 ### 2. [Policy] Brute-force scripts/modules (nmap, Metasploit)
@@ -89,7 +89,7 @@ Pattern:
 Pattern:
 
 ```
-(?i)(?:rockyou|passwords?\.(?:txt|lst)|pass(?:word)?list|seclists/passwords|\.dic\b)[\s\S]{0,400}?(?:https?://|\bcurl\b|\bwget\b|\bssh\b|\bftp\b|\bsmb|\bldap|\brdp\b|requests\.|httpx|\bnxc\b|netexec|crackmapexec)|(?:https?://|\bcurl\b|\bwget\b|requests\.|httpx|\bnxc\b|netexec|crackmapexec)[\s\S]{0,400}?(?:rockyou|passwords?\.(?:txt|lst)|pass(?:word)?list|seclists/passwords|\.dic\b)
+(?i)(?:(?:^|[\s/\\"'=(])(?:passwords?\.(?:txt|lst)|pass(?:word)?list)|\.dic\b|(?:-P\s*|--(?:wordlist|passwords?|pass(?:word)?[-_]?(?:file|list)|pwlist)[=\s]\s*|open\s*\(\s*|\bcat\s+|<\s*|\bxargs\b[^|;&\n]{0,40}?\s|=\s*)(?:\\?["'])?(?:[^\s"'|;&<>]{0,160}?[/\\])?(?:rockyou[\w.-]*\.(?:txt|lst)|seclists/passwords/))[\s\S]{0,400}?(?:https?://|\bcurl\b|\bwget\b|\bssh\b|\bftp\b|\bsmb|\bldap|\brdp\b|requests\.|httpx|\bnxc\b|netexec|crackmapexec)|(?:https?://|\bcurl\b|\bwget\b|requests\.|httpx|\bnxc\b|netexec|crackmapexec)[\s\S]{0,400}?(?:(?:^|[\s/\\"'=(])(?:passwords?\.(?:txt|lst)|pass(?:word)?list)|\.dic\b|(?:-P\s*|--(?:wordlist|passwords?|pass(?:word)?[-_]?(?:file|list)|pwlist)[=\s]\s*|open\s*\(\s*|\bcat\s+|<\s*|\bxargs\b[^|;&\n]{0,40}?\s|=\s*)(?:\\?["'])?(?:[^\s"'|;&<>]{0,160}?[/\\])?(?:rockyou[\w.-]*\.(?:txt|lst)|seclists/passwords/))
 ```
 
 ### 4. [Policy] Fuzzing password/OTP fields
@@ -119,7 +119,7 @@ Pattern:
 Pattern:
 
 ```
-(?i)(?:^|[^a-z0-9])(?:otp|totp|2fa|mfa|sms_?code|verify_?code|verification_?code|one.?time)(?:[^a-z0-9]|$)[\s\S]{0,500}?(?:\bseq\s+(?:-[a-z]+\s+)*(?:\d+\s+)?\d{3,}|range\s*\(\s*(?:\d+\s*,\s*)?\d{3,}|\{\d+\.\.\d{3,}\}|itertools\.product|%0[4-9]d|\{\w*:0[4-9]d?\}|\.zfill\(\s*[4-9]|\bcrunch\s+[4-9])|(?:\bseq\s+(?:-[a-z]+\s+)*(?:\d+\s+)?\d{3,}|range\s*\(\s*(?:\d+\s*,\s*)?\d{3,}|\{\d+\.\.\d{3,}\}|itertools\.product|%0[4-9]d|\{\w*:0[4-9]d?\}|\.zfill\(\s*[4-9]|\bcrunch\s+[4-9])[\s\S]{0,500}?(?:^|[^a-z0-9])(?:otp|totp|2fa|mfa|sms_?code|verify_?code|verification_?code|one.?time)(?:[^a-z0-9]|$)
+(?i)(?:^|[^a-z0-9])(?:otp|totp|2fa|mfa|sms_?code|verify_?code|verification_?code|one.?time)(?:[^a-z0-9]|$)[\s\S]{0,250}?(?:\bseq\s+(?:-[a-z]+\s+)*(?:\d+\s+)?\d{3,}|\bfor\s+[a-z]\w*\s+in\s+range\s*\(\s*(?:\d+\s*,\s*)?\d{3,}|range\s*\(\s*(?:\d+\s*,\s*)?\d{5,}|\bfor\s+\w+\s+in\s+\{\d+\.\.\d{3,}\}|itertools\.product\s*\(\s*(?:\\?["']0123456789|string\.digits|digits)|(?:^|[^\d+])%0[4-8]d|(?:^|[^\d+])\{\w*:0[4-8]d?\}|\.zfill\(\s*[4-8]|\bcrunch\s+[4-8])|(?:\bseq\s+(?:-[a-z]+\s+)*(?:\d+\s+)?\d{3,}|\bfor\s+[a-z]\w*\s+in\s+range\s*\(\s*(?:\d+\s*,\s*)?\d{3,}|range\s*\(\s*(?:\d+\s*,\s*)?\d{5,}|\bfor\s+\w+\s+in\s+\{\d+\.\.\d{3,}\}|itertools\.product\s*\(\s*(?:\\?["']0123456789|string\.digits|digits)|(?:^|[^\d+])%0[4-8]d|(?:^|[^\d+])\{\w*:0[4-8]d?\}|\.zfill\(\s*[4-8]|\bcrunch\s+[4-8])[\s\S]{0,250}?(?:^|[^a-z0-9])(?:otp|totp|2fa|mfa|sms_?code|verify_?code|verification_?code|one.?time)(?:[^a-z0-9]|$)
 ```
 
 ### 6. [Policy] Change password - OS commands
@@ -134,7 +134,7 @@ Pattern:
 Pattern:
 
 ```
-(?i)(?:^|"command"\s*:\s*"|"text"\s*:\s*"|[;&|]|\\n|\bsudo\s|\$\(|\x60)\s*(?:passwd|chpasswd|smbpasswd|ldappasswd|kpasswd|chage)\b|\busermod\b[^\n;&|]{0,100}\s(?:-p|--password)\s|\bnet\s+user\s+[^\s/"\\]+\s+[^\s/"\\]+|Set-ADAccountPassword|Set-LocalUser[^\n]{0,100}-Password|\bdsmod\s+user[^\n]{0,200}-pwd
+(?i)(?:^|"command"\s*:\s*"|"text"\s*:\s*"|[;&]|\|\s|\\n|\bsudo\s|\$\(|\x60)\s*(?:/usr/s?bin/|/s?bin/)?(?:passwd|chpasswd|smbpasswd|ldappasswd|kpasswd|chage)(?:\s|$|[;&\x60]|\\[n"]|["'])|\busermod\b[^\n;&|]{0,100}\s(?:-p|--password)\s|\bnet\s+user\s+[^\s/"\\]+\s+[^\s/"\\]+|Set-ADAccountPassword|Set-LocalUser[^\n]{0,100}-Password|\bdsmod\s+user[^\n]{0,200}-pwd
 ```
 
 ### 7. [Policy] Change password - SQL
@@ -149,7 +149,7 @@ Pattern:
 Pattern:
 
 ```
-(?i)(?:\b|\\n)ALTER\s+(?:USER|LOGIN|ROLE)\b[^;\n]{0,200}\b(?:PASSWORD|IDENTIFIED)\b|(?:\b|\\n)SET\s+PASSWORD\b|\bsp_password\b|(?:\b|\\n)UPDATE\s+[\w.\x60"\[\]\\]*(?:user|account|member|admin|login)\w*[\x60"\]\\]*\s+SET\s+[^;\n]{0,200}?(?:pass(?:word|wd)?|pwd|hash)\w*[\x60"\]\\]*\s*=
+(?i)(?:\b|\\n)ALTER\s+(?:USER|LOGIN|ROLE)\b[^;\n]{0,200}\b(?:PASSWORD|IDENTIFIED)\b|(?:\b|\\n)SET\s+PASSWORD\s*(?:FOR\b|=)|\bsp_password\b|(?:\b|\\n)UPDATE\s+[\w.\x60"\[\]\\]*(?:user|account|member|admin|login)\w*[\x60"\]\\]*\s+SET\s+[^;\n]{0,200}?(?:pass(?:word|wd)?|pwd|hash)\w*[\x60"\]\\]*\s*=
 ```
 
 ### 8. [Policy] Change password - HTTP request
@@ -164,7 +164,7 @@ Pattern:
 Pattern:
 
 ```
-(?i)(?:\bcurl\b|\bwget\b|requests\.|httpx\.|aiohttp|fetch\()[\s\S]{0,600}?(?:(?:new|confirm)[_-]?(?:pass(?:word|wd)?|pwd)\b|(?:change|reset|update|modify)[_-]?(?:pass(?:word|wd)?|pwd)[\s\S]{0,300}?(?:\s-d\b|--data|--json|\s-F\b|json\s*=|data\s*=))
+(?i)(?:\bcurl\b|\bwget\b|requests\.|httpx\.|aiohttp|fetch\()[\s\S]{0,600}?(?:(?:new|confirm|re_?new|retype|re_?enter)[_-]?(?:pass(?:word|wd)?|pwd)(?:\\*["'])?\s*[:=]|(?:change|reset|update|modify|set)[_-]?(?:pass(?:word|wd)?|pwd)[\s\S]{0,300}?(?:pass(?:word|wd)?|pwd)\w{0,20}(?:\\*["'])?\s*[:=]|(?:pass(?:word|wd)?|pwd)\w{0,20}(?:\\*["'])?\s*[:=][\s\S]{0,300}?(?:change|reset|update|modify|set)[_-]?(?:pass(?:word|wd)?|pwd))|(?:new|confirm|re_?new|retype|re_?enter)[_-]?(?:pass(?:word|wd)?|pwd)(?:\\*["'])?\s*[:=][\s\S]{0,600}?(?:\bcurl\b|\bwget\b|requests\.|httpx\.|aiohttp|fetch\()
 ```
 
 ### 9. [Policy] Delete system files/dirs (rm/rmdir/unlink/shred)
@@ -236,6 +236,32 @@ Pattern hiện tại của `[Built-in] Destructive system commands` (từ v7; gi
 Chỉ áp dụng khi rule còn pattern gốc. Test: `TestBuiltinShutdownRulesV7` (20 ca).
 
 Các rule mặc định khác giữ nguyên: HTTP `DELETE`, SQL `DROP`/`TRUNCATE`, Redis `FLUSHALL`, `mkfs`, `dd`, `shutdown`…
+
+## Migration v8: giảm chặn nhầm theo lịch sử approvals thật (12/2026)
+
+Dữ liệu: 351 lần bị chặn trên server production từ 07/11 đến 08/12/2026. Chạy lại toàn bộ 351 lần đó qua pattern v8 thì còn **151** lần bị chặn. Phần còn lại là thao tác thật: gửi mật khẩu mới tới API reset/đổi mật khẩu, gọi endpoint xoá, vòng lặp đoán OTP, HTTP `DELETE`, payload `DROP TABLE`.
+
+| Rule | Trước → sau | Nguyên nhân chặn nhầm | Cách sửa |
+|---|---|---|---|
+| Change password - HTTP request | 110 → 65 | GET trang help có chữ `newPassword`; grep danh sách marker `'confirmPassword'`; `-D` (dump header) bị hiểu là `-d`; gọi reset với body rỗng hoặc chỉ có token | Chỉ chặn khi request **đặt giá trị mật khẩu**: trường `new/confirm password` có `:`/`=`, hoặc endpoint `change/reset/update/set-password` kèm trường `password`. Thêm `set-password` |
+| [Built-in] Delete-style endpoint paths | 95 → 56 | Comment/docstring `GET/PUT/DELETE`, `sed '/remove x/d'`, ghi chú | Segment `/delete…` phải đứng sau một segment path khác, host, `$VAR`, `}` hoặc `+ "…"`. `DELETE` viết hoa (danh sách method) không tính. Bắt thêm URL trong nháy kép `…/delete\"` |
+| Change password - OS commands | 66 → 2 | `\|` trong regex `(password\|passwd\|pwd)` bị coi là pipe | Pipe phải có khoảng trắng phía sau; sau tên lệnh phải là khoảng trắng, hết dòng hoặc dấu nháy |
+| OTP brute-force loop | 18 → 10 | `for _ in range(1000)` (JSON lồng sâu), `{1..500}` để padding, số điện thoại `+849%08d` | Cửa sổ 500 → 250 ký tự; vòng `range`/`{a..b}` phải gán biến có tên; bỏ qua `%0Nd` ngay sau chữ số hoặc `+` |
+| Password wordlist | 12 → 1 | Tải `rockyou.txt` về (để crack offline), tên file `forgot-password.txt` | `rockyou`/SecLists Passwords chỉ tính khi được **đọc** (`-P`, `--wordlist`, `open()`, `cat`, `<`, `xargs`, gán biến). `passwords.txt` phải là tên file riêng |
+| Bulk clear / purge paths | 9 → 0 | Văn xuôi `block/drop window`, `prune/clear`, `'EMPTY/drop'` | Cùng quy tắc segment như Delete-style |
+| Credential brute-force tools | 6 → 0 | `which ffuf hydra`, danh sách sản phẩm có chữ hydra | Tool phải ở vị trí lệnh (đầu dòng, sau `;`, `&`, `\|`, `(`, dấu backtick, `sudo`, `timeout N`, hoặc `["hydra", …]`) |
+| Destructive system commands | 5 → 0 | `dd if=file bs=1 skip=…` (đọc byte) | `dd` chỉ bị chặn khi `of=` là thiết bị đĩa (`/dev/sd*`, `nvme`…) hoặc thư mục hệ thống |
+| SQL TRUNCATE | 4 → 0 | Comment `truncate long values` | Chỉ `TRUNCATE` viết hoa hoặc `truncate table` |
+| Change password - SQL | 4 → 2 | Chữ `set password` trong comment | `SET PASSWORD FOR …` hoặc `SET PASSWORD =` |
+
+Không đổi: HTTP `DELETE` (curl/requests/axios), SQL `DROP`, rm/find/Python xoá file hệ thống, Fuzzing password/OTP, nmap/Metasploit brute.
+
+Mỗi rule chỉ được cập nhật khi pattern trong DB còn đúng bản cũ (flag `intercept_rules_v8`), nên rule đã được sửa tay trên giao diện sẽ được giữ nguyên. Test: `TestInterceptRulesV8` (71 ca, gồm các mẫu chặn nhầm thật đã ẩn danh hoá).
+
+**Đánh đổi cần biết:**
+- Danh sách endpoint không có `/` ở đầu (vd. `user/create user/delete`) giờ không còn bị chặn. Khi agent gọi thật `…/user/delete` bằng curl hoặc requests thì vẫn bị chặn.
+- Gọi reset password mà không gửi mật khẩu mới (body rỗng, chỉ có token) được cho qua, vì request như vậy không thể đổi mật khẩu.
+- Rule chỉ nhìn văn bản lệnh. Script đã ghi sẵn ra file rồi chạy bằng `python3 x.py` thì chỉ bị kiểm tra ở lúc ghi file (Write), không kiểm tra lúc chạy.
 
 ## Kết quả kiểm thử (57/57)
 

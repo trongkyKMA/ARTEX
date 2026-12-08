@@ -227,6 +227,15 @@ Upstream 0.7.1 giải quyết bằng kiến trúc sandbox mới (worker containe
 - JWT nằm trong `?token=` của SSE: sẽ bị ghi vào access log nếu đặt sau reverse proxy. Nên tắt log query string ở proxy.
 - Proxy ghi traffic (`:8788`) không có xác thực. Compose chỉ publish ra `127.0.0.1` của host, **không** đổi sang `0.0.0.0`.
 
+### Giảm chặn nhầm của intercept rule (migration v8, 12/2026)
+
+Lấy 351 lần bị chặn trên server thật (07/11 → 08/12/2026), chạy lại qua pattern mới bằng đúng engine RE2 của ARTEX: còn **151** lần bị chặn, phần còn lại đều là thao tác bị cấm thật (gửi mật khẩu mới tới API reset/đổi mật khẩu, gọi endpoint xoá, đoán OTP, HTTP `DELETE`, payload `DROP TABLE`).
+
+10 rule được thu hẹp: 6 rule `[Policy]` (đổi mật khẩu OS/SQL/HTTP, OTP loop, wordlist, tool brute-force) và 4 rule mặc định (Delete-style paths, Bulk clear paths, Destructive commands với `dd`, SQL TRUNCATE). Chi tiết từng rule, lý do và đánh đổi: `docs/intercept-policy-rules.md`, mục "Migration v8".
+
+- Migration chạy một lần khi khởi động (flag `intercept_rules_v8`). Rule nào đã được sửa tay trên UI thì giữ nguyên.
+- Code: `db/policy_rules_v8.go`, `db/policy_rules.json`. Test: `TestInterceptRulesV8` (71 ca), cùng các test cũ `TestPolicyRulesBehaviour`, `TestBuiltinShutdownRulesV7`, `TestDeleteEndpointPathPattern`.
+
 ## 3. Ảnh hưởng vận hành (cần thông báo cho người dùng)
 
 - **Cài mới:** lấy setup token trước khi mở `/setup`:

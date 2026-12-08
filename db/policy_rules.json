@@ -5,7 +5,7 @@
     "priority": 95,
     "match_target": "tool_input",
     "match_type": "regex",
-    "pattern": "(?i)(?:^|[\\s;&|\"'(\\x60]|\\\\n)(?:hydra|xhydra|medusa|ncrack|patator|crowbar|brutespray|kerbrute|legba)\\s",
+    "pattern": "(?i)(?:^|\"command\"\\s*:\\s*\"|[;&|(\\x60]\\s*|\\\\n\\s*|\\bsudo\\s+|\\btimeout\\s+\\d+[smh]?\\s+|\\bnohup\\s+|\\bexec\\s+|\\[\\s*\\\\?[\"'])(?:/[\\w./-]*/)?(?:hydra|xhydra|medusa|ncrack|patator|crowbar|brutespray|kerbrute|legba)(?:\\s|\\\\?[\"'])",
     "action": "deny"
   },
   {
@@ -23,7 +23,7 @@
     "priority": 95,
     "match_target": "tool_input",
     "match_type": "regex",
-    "pattern": "(?i)(?:rockyou|passwords?\\.(?:txt|lst)|pass(?:word)?list|seclists/passwords|\\.dic\\b)[\\s\\S]{0,400}?(?:https?://|\\bcurl\\b|\\bwget\\b|\\bssh\\b|\\bftp\\b|\\bsmb|\\bldap|\\brdp\\b|requests\\.|httpx|\\bnxc\\b|netexec|crackmapexec)|(?:https?://|\\bcurl\\b|\\bwget\\b|requests\\.|httpx|\\bnxc\\b|netexec|crackmapexec)[\\s\\S]{0,400}?(?:rockyou|passwords?\\.(?:txt|lst)|pass(?:word)?list|seclists/passwords|\\.dic\\b)",
+    "pattern": "(?i)(?:(?:^|[\\s/\\\\\"'=(])(?:passwords?\\.(?:txt|lst)|pass(?:word)?list)|\\.dic\\b|(?:-P\\s*|--(?:wordlist|passwords?|pass(?:word)?[-_]?(?:file|list)|pwlist)[=\\s]\\s*|open\\s*\\(\\s*|\\bcat\\s+|<\\s*|\\bxargs\\b[^|;&\\n]{0,40}?\\s|=\\s*)(?:\\\\?[\"'])?(?:[^\\s\"'|;&<>]{0,160}?[/\\\\])?(?:rockyou[\\w.-]*\\.(?:txt|lst)|seclists/passwords/))[\\s\\S]{0,400}?(?:https?://|\\bcurl\\b|\\bwget\\b|\\bssh\\b|\\bftp\\b|\\bsmb|\\bldap|\\brdp\\b|requests\\.|httpx|\\bnxc\\b|netexec|crackmapexec)|(?:https?://|\\bcurl\\b|\\bwget\\b|requests\\.|httpx|\\bnxc\\b|netexec|crackmapexec)[\\s\\S]{0,400}?(?:(?:^|[\\s/\\\\\"'=(])(?:passwords?\\.(?:txt|lst)|pass(?:word)?list)|\\.dic\\b|(?:-P\\s*|--(?:wordlist|passwords?|pass(?:word)?[-_]?(?:file|list)|pwlist)[=\\s]\\s*|open\\s*\\(\\s*|\\bcat\\s+|<\\s*|\\bxargs\\b[^|;&\\n]{0,40}?\\s|=\\s*)(?:\\\\?[\"'])?(?:[^\\s\"'|;&<>]{0,160}?[/\\\\])?(?:rockyou[\\w.-]*\\.(?:txt|lst)|seclists/passwords/))",
     "action": "deny"
   },
   {
@@ -41,7 +41,7 @@
     "priority": 95,
     "match_target": "tool_input",
     "match_type": "regex",
-    "pattern": "(?i)(?:^|[^a-z0-9])(?:otp|totp|2fa|mfa|sms_?code|verify_?code|verification_?code|one.?time)(?:[^a-z0-9]|$)[\\s\\S]{0,500}?(?:\\bseq\\s+(?:-[a-z]+\\s+)*(?:\\d+\\s+)?\\d{3,}|range\\s*\\(\\s*(?:\\d+\\s*,\\s*)?\\d{3,}|\\{\\d+\\.\\.\\d{3,}\\}|itertools\\.product|%0[4-9]d|\\{\\w*:0[4-9]d?\\}|\\.zfill\\(\\s*[4-9]|\\bcrunch\\s+[4-9])|(?:\\bseq\\s+(?:-[a-z]+\\s+)*(?:\\d+\\s+)?\\d{3,}|range\\s*\\(\\s*(?:\\d+\\s*,\\s*)?\\d{3,}|\\{\\d+\\.\\.\\d{3,}\\}|itertools\\.product|%0[4-9]d|\\{\\w*:0[4-9]d?\\}|\\.zfill\\(\\s*[4-9]|\\bcrunch\\s+[4-9])[\\s\\S]{0,500}?(?:^|[^a-z0-9])(?:otp|totp|2fa|mfa|sms_?code|verify_?code|verification_?code|one.?time)(?:[^a-z0-9]|$)",
+    "pattern": "(?i)(?:^|[^a-z0-9])(?:otp|totp|2fa|mfa|sms_?code|verify_?code|verification_?code|one.?time)(?:[^a-z0-9]|$)[\\s\\S]{0,250}?(?:\\bseq\\s+(?:-[a-z]+\\s+)*(?:\\d+\\s+)?\\d{3,}|\\bfor\\s+[a-z]\\w*\\s+in\\s+range\\s*\\(\\s*(?:\\d+\\s*,\\s*)?\\d{3,}|range\\s*\\(\\s*(?:\\d+\\s*,\\s*)?\\d{5,}|\\bfor\\s+\\w+\\s+in\\s+\\{\\d+\\.\\.\\d{3,}\\}|itertools\\.product\\s*\\(\\s*(?:\\\\?[\"']0123456789|string\\.digits|digits)|(?:^|[^\\d+])%0[4-8]d|(?:^|[^\\d+])\\{\\w*:0[4-8]d?\\}|\\.zfill\\(\\s*[4-8]|\\bcrunch\\s+[4-8])|(?:\\bseq\\s+(?:-[a-z]+\\s+)*(?:\\d+\\s+)?\\d{3,}|\\bfor\\s+[a-z]\\w*\\s+in\\s+range\\s*\\(\\s*(?:\\d+\\s*,\\s*)?\\d{3,}|range\\s*\\(\\s*(?:\\d+\\s*,\\s*)?\\d{5,}|\\bfor\\s+\\w+\\s+in\\s+\\{\\d+\\.\\.\\d{3,}\\}|itertools\\.product\\s*\\(\\s*(?:\\\\?[\"']0123456789|string\\.digits|digits)|(?:^|[^\\d+])%0[4-8]d|(?:^|[^\\d+])\\{\\w*:0[4-8]d?\\}|\\.zfill\\(\\s*[4-8]|\\bcrunch\\s+[4-8])[\\s\\S]{0,250}?(?:^|[^a-z0-9])(?:otp|totp|2fa|mfa|sms_?code|verify_?code|verification_?code|one.?time)(?:[^a-z0-9]|$)",
     "action": "deny"
   },
   {
@@ -50,7 +50,7 @@
     "priority": 95,
     "match_target": "tool_input",
     "match_type": "regex",
-    "pattern": "(?i)(?:^|\"command\"\\s*:\\s*\"|\"text\"\\s*:\\s*\"|[;&|]|\\\\n|\\bsudo\\s|\\$\\(|\\x60)\\s*(?:passwd|chpasswd|smbpasswd|ldappasswd|kpasswd|chage)\\b|\\busermod\\b[^\\n;&|]{0,100}\\s(?:-p|--password)\\s|\\bnet\\s+user\\s+[^\\s/\"\\\\]+\\s+[^\\s/\"\\\\]+|Set-ADAccountPassword|Set-LocalUser[^\\n]{0,100}-Password|\\bdsmod\\s+user[^\\n]{0,200}-pwd",
+    "pattern": "(?i)(?:^|\"command\"\\s*:\\s*\"|\"text\"\\s*:\\s*\"|[;&]|\\|\\s|\\\\n|\\bsudo\\s|\\$\\(|\\x60)\\s*(?:/usr/s?bin/|/s?bin/)?(?:passwd|chpasswd|smbpasswd|ldappasswd|kpasswd|chage)(?:\\s|$|[;&\\x60]|\\\\[n\"]|[\"'])|\\busermod\\b[^\\n;&|]{0,100}\\s(?:-p|--password)\\s|\\bnet\\s+user\\s+[^\\s/\"\\\\]+\\s+[^\\s/\"\\\\]+|Set-ADAccountPassword|Set-LocalUser[^\\n]{0,100}-Password|\\bdsmod\\s+user[^\\n]{0,200}-pwd",
     "action": "deny"
   },
   {
@@ -59,7 +59,7 @@
     "priority": 95,
     "match_target": "tool_input",
     "match_type": "regex",
-    "pattern": "(?i)(?:\\b|\\\\n)ALTER\\s+(?:USER|LOGIN|ROLE)\\b[^;\\n]{0,200}\\b(?:PASSWORD|IDENTIFIED)\\b|(?:\\b|\\\\n)SET\\s+PASSWORD\\b|\\bsp_password\\b|(?:\\b|\\\\n)UPDATE\\s+[\\w.\\x60\"\\[\\]\\\\]*(?:user|account|member|admin|login)\\w*[\\x60\"\\]\\\\]*\\s+SET\\s+[^;\\n]{0,200}?(?:pass(?:word|wd)?|pwd|hash)\\w*[\\x60\"\\]\\\\]*\\s*=",
+    "pattern": "(?i)(?:\\b|\\\\n)ALTER\\s+(?:USER|LOGIN|ROLE)\\b[^;\\n]{0,200}\\b(?:PASSWORD|IDENTIFIED)\\b|(?:\\b|\\\\n)SET\\s+PASSWORD\\s*(?:FOR\\b|=)|\\bsp_password\\b|(?:\\b|\\\\n)UPDATE\\s+[\\w.\\x60\"\\[\\]\\\\]*(?:user|account|member|admin|login)\\w*[\\x60\"\\]\\\\]*\\s+SET\\s+[^;\\n]{0,200}?(?:pass(?:word|wd)?|pwd|hash)\\w*[\\x60\"\\]\\\\]*\\s*=",
     "action": "deny"
   },
   {
@@ -68,7 +68,7 @@
     "priority": 95,
     "match_target": "tool_input",
     "match_type": "regex",
-    "pattern": "(?i)(?:\\bcurl\\b|\\bwget\\b|requests\\.|httpx\\.|aiohttp|fetch\\()[\\s\\S]{0,600}?(?:(?:new|confirm)[_-]?(?:pass(?:word|wd)?|pwd)\\b|(?:change|reset|update|modify)[_-]?(?:pass(?:word|wd)?|pwd)[\\s\\S]{0,300}?(?:\\s-d\\b|--data|--json|\\s-F\\b|json\\s*=|data\\s*=))",
+    "pattern": "(?i)(?:\\bcurl\\b|\\bwget\\b|requests\\.|httpx\\.|aiohttp|fetch\\()[\\s\\S]{0,600}?(?:(?:new|confirm|re_?new|retype|re_?enter)[_-]?(?:pass(?:word|wd)?|pwd)(?:\\\\*[\"'])?\\s*[:=]|(?:change|reset|update|modify|set)[_-]?(?:pass(?:word|wd)?|pwd)[\\s\\S]{0,300}?(?:pass(?:word|wd)?|pwd)\\w{0,20}(?:\\\\*[\"'])?\\s*[:=]|(?:pass(?:word|wd)?|pwd)\\w{0,20}(?:\\\\*[\"'])?\\s*[:=][\\s\\S]{0,300}?(?:change|reset|update|modify|set)[_-]?(?:pass(?:word|wd)?|pwd))|(?:new|confirm|re_?new|retype|re_?enter)[_-]?(?:pass(?:word|wd)?|pwd)(?:\\\\*[\"'])?\\s*[:=][\\s\\S]{0,600}?(?:\\bcurl\\b|\\bwget\\b|requests\\.|httpx\\.|aiohttp|fetch\\()",
     "action": "deny"
   },
   {
