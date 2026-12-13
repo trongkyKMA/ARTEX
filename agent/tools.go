@@ -445,6 +445,13 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	factNodes, _ := t.ts.ListByKind(db.KindFact, 1000) // newest first
 	out["findings_total"] = len(vulnNodes)             // 确认漏洞总数（目标判定看它）；明细见 finding_list（最新一窗）
 	out["facts"] = len(factNodes)                      // 探索事实/结论数（含否定结论）
+	// stagnation：同一方向（归一化摘要）已结束 ≥3 次且自首次尝试后无 finding → 提醒规划者别换措辞重派。
+	// 只给规划侧（planner/human/orchestrator）；worker 的 ToolSet 名是 work#N，拿不到（见 stagnation.go）。
+	if stagnationViewers[t.worker] {
+		if st := stagnationOverview(recentDone, vulnNodes); st != nil {
+			out["stagnation"] = st
+		}
+	}
 	// findings 是任务里最高价值的产物 → 概览带最新一窗（≤10 条，vulnNodes 已按 id 降序即最新在前），
 	// 让 planner 每轮判目标时一眼看到最近确认的漏洞；全量/更早的用 list_findings 取。
 	// 每条只留 {id, summary, from_intent?}：from_intent 是产生本漏洞的意图。

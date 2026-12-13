@@ -33,10 +33,20 @@ if [ ! -d "$home" ]; then
 	chmod 700 "$home"
 fi
 
+# Private TMPDIR per task uid. Tools that derive a fixed path under /tmp (Playwright
+# puts its daemon socket in /tmp/pw-<hash>/) otherwise collide across task uids:
+# the first task creates the dir 0700 and every later task gets EACCES.
+tmp="$home/tmp"
+if [ ! -d "$tmp" ]; then
+	mkdir -p "$tmp"
+	chown "$uid:$uid" "$tmp"
+	chmod 700 "$tmp"
+fi
+
 caps="${ARTEX_EXEC_CAPS-net_raw}"
 case "$caps" in *[!a-z_,]*) caps="" ;; esac
 
-export HOME="$home" USER=artex LOGNAME=artex
+export HOME="$home" USER=artex LOGNAME=artex TMPDIR="$tmp" TMP="$tmp" TEMP="$tmp"
 unset ARTEX_EXEC_UID ARTEX_EXEC_HOME ARTEX_EXEC_CAPS
 
 if [ -n "$caps" ]; then

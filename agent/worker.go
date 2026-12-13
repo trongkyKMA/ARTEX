@@ -313,12 +313,27 @@ func withExecEnv(env, execEnv []string) []string {
 // cmdOutDir is the SDK large-tool-output spill dir under an agent's run dir.
 func cmdOutDir(dir string) string { return filepath.Join(dir, "cmd-output") }
 
-func workerSystem(proxyAddr, caCert, dataDir, runDir string) string {
-	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
+// workerSystem is the STATIC part of the worker system prompt: identical for every
+// intent of every task on this deployment (given the same DB template and proxy
+// settings), so providers with prefix caching reuse it across workers. Anything
+// per-intent (run dir, intent, target assets) goes into workerIntentSegment, which
+// is placed AFTER the cacheable prefix. Now is coarsened to the hour for the same
+// reason: a per-second timestamp would make every system prompt unique.
+func workerSystem(proxyAddr, caCert, dataDir string) string {
+	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowHourStr()})
 	// caCert is present only when the recording MITM is on, which is exactly when
 	// the traffic_* tools are registered — so it gates the traffic-tool note.
 	// Optional finding guidance is added for every role after tool resolution.
-	return body + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir)
+	return body + workerTrafficBlock(caCert != "") + workerArtifactSpecStatic()
+}
+
+// nowHourStr is nowStr truncated to the hour (cache-stable within the hour).
+func nowHourStr() string { return time.Now().Truncate(time.Hour).Format("2006-01-02 15:00 MST") }
+
+// workerArtifactSpecStatic is the cache-stable variant of workerArtifactSpec: the
+// concrete run dir is named in the per-intent segment; the shell's CWD is that dir.
+func workerArtifactSpecStatic() string {
+	return "\n\n**中间产物输出规约**：脚本、payload、抓到的响应体、临时数据等一切中间产物，**一律写到本次意图的专属工作目录**（即 Bash 的当前工作目录，路径见下方【本次意图】段；已自动建好，直接用相对路径写即可）——**不要写 /tmp、不要用其它绝对路径**。\n后台命令(run_in_background/超时转后台)的输出文件在平台目录里，Bash 无权读取：一律用 TaskOutput{task_id} 或 Read 工具读，不要 cat/tail 它，也不要 sleep 轮询——完成时会自动通知你。"
 }
 
 // renderIntentTask formats the claimed intent for the worker's launch USER message:
@@ -409,29 +424,30 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	tools, def, cleanup := AugmentTools(ctx, "worker", base)
 	defer cleanup()
 
-	// 意图是 worker 的【唯一职责、贯穿整个 run 的不变量】→ 连同启动指令、意图锚定的目标资产
-	// 原始数据一起放进 system prompt：system 每次 run 都重新拼一遍、绝不会被 compaction 压掉，
-	// 长 run 里意图永远在场，续跑时也不依赖 transcript 历史是否留住那条首消息。代价是 system
-	// 混入 per-intent 易变数据、失去跨意图缓存复用；这是刻意的取舍（意图丢失比省 token 严重得多）。
-	// 与 planner「态势块放 user turn」分叉是有意的：planner 本身是产意图的那个、没有单一 mandate，
-	// worker 有。仅【全局态势 overview】留在启动 user 消息里——它可降级、容忍 stale，压掉无碍。
+	// 意图是 worker 的【唯一职责、贯穿整个 run 的不变量】→ 仍放 system prompt(绝不会被 compaction
+	// 压掉,续跑也不依赖首条 user 消息),但作为【最后一段】放在可缓存的静态前缀之后:静态正文跨意图、
+	// 跨 worker 字节一致、可命中前缀缓存,意图段只是很短的尾巴。仅【全局态势 overview】留在启动
+	// user 消息里——它可降级、容忍 stale,压掉无碍。
 	// 本次意图的专属工作目录 <workDir>/tasks/<taskID>/i<intentID>，引擎侧先建好。
 	runDir := ensureRunDir(w.workDir, taskID, intent.ID)
 	// The run-wide intent is not the current tool action. Do not forward it or
 	// inherit a parent run's background into the action reviewer.
 	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
 	overview := renderWorkerGraphOverview(tsx.graphOverviewData())
-	sysBody := workerSystem(w.proxyAddr, w.proxyCACert, w.workDir, runDir)
+	sysBody := workerSystem(w.proxyAddr, w.proxyCACert, w.workDir)
 	if w.wantConstraints() {
-		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,worker 执行时严格遵守
+		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,worker 执行时严格遵守(任务级,任务内稳定)
 	}
-	// 意图块 → 意图锚定资产块 → 启动指令，依次追加到 system 尾部（与 constraintBlock 同一套追加法）。
-	sysBody += renderIntentTask(intent)
+	// Per-intent segment: intent + anchored assets + run dir + start instruction. It
+	// stays in the SYSTEM prompt (never compacted away, survives resume) but is the
+	// LAST segment, after the cacheable static prefix — so the large static body is
+	// shared by every worker while the intent is still a run-wide invariant.
+	intentSeg := "【本次意图】" + renderIntentTask(intent) + "\n本次意图的专属工作目录：" + runDir
 	if as != nil {
 		if ids := intentAssetIDs(intent); len(ids) > 0 {
 			if assets, err := as.GetByIDs(ids); err == nil && len(assets) > 0 {
 				if b, err := json.Marshal(assets); err == nil {
-					sysBody += "\n\n本意图 asset_ids 对应的目标资产：\n" + string(b)
+					intentSeg += "\n\n本意图 asset_ids 对应的目标资产：\n" + string(b)
 				}
 				// 意图明确针对的这些资产 → 自动纳入任务测试范围（与 insertAssets 同一套
 				// 保守粒度）。upsertTaskScope 的 ON CONFLICT DO NOTHING + uq_task_scope
@@ -445,8 +461,13 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			}
 		}
 	}
-	sysBody += "\n\n开始执行上面这条意图：只做它、只产生事实、assets、finding、做完即停。"
+	intentSeg += "\n\n开始执行上面这条意图：只做它、只产生事实、assets、finding、做完即停。若本意图方向已走到尽头（手段穷尽、无新线索），用 record_fact 写下结论后直接结束，不要为凑结果继续试探。"
 	system, boundary := deferredSystem(sysBody, def)
+	// boundary 0 = "no deferred block": make the static body the cached prefix explicitly.
+	if boundary == 0 {
+		boundary = len(system)
+	}
+	system = append(system, intentSeg)
 	// 任务级 deadline(经 ctx 注入)夹逼本 run 的墙钟预算 + 决定收尾词(见 taskclock.go)。
 	tc := taskClockFrom(ctx)
 	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, w.runTimeout)
@@ -492,9 +513,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		// full output preserved on disk. 截断上限用 SDK 默认(30000 字符)。
 		ToolOutputDir: cmdOutDir(runDir),
 		Compaction:    compactionConfig(w.compactionWindow()), // long tool-heavy runs stay within the window
-		Todos:         actool.NewTodoStore(),                  // 会话级临时待办（TodoWrite），纯规划用，退出即丢
-		NonStreaming:  w.nonStreaming(),                       // 该 profile 选非流式时走 Provider.Complete
-		MaxTokens:     w.maxTokens(),                          // 0 = 不发上限,由服务端默认值决定
+		// worker 不挂 TodoWrite:一条意图本就是单一任务,待办清单只消耗轮次(实测约 4% 轮次花在 TodoWrite)。
+		NonStreaming: w.nonStreaming(), // 该 profile 选非流式时走 Provider.Complete
+		MaxTokens:    w.maxTokens(),    // 0 = 不发上限,由服务端默认值决定
 	}
 	if hooks != nil { // typed-nil guard: only set when concrete (avoids harness panic)
 		opts.Hooks = hooks
@@ -510,7 +531,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			emit(r)
 		}
 	}
-	// 意图 / 启动指令 / 意图锚定资产已随 system prompt 下发（见上方 sysBody 组装）。
+	// 意图 / 启动指令 / 意图锚定资产已随 system prompt 的最后一段(intentSeg)下发。
 	// 这条启动 user 消息只承载【全局态势 overview】——可降级的了解大局信息，压掉无碍。
 	// overview 罕见地 marshal 失败为空时，回退一句启动词，避免首轮出现空 user 消息。
 	input := overview

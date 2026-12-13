@@ -252,6 +252,17 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 		}
 		_ = d.SetSetting("interactive_shell_default_v1", "true")
 	}
+	// Worker turn budget ONCE: unlimited (0) workers were the main token sink on real
+	// engagements (one intent ran 100+ turns with context growing past 100K tokens).
+	// 40 turns + the SDK wrap-up turn is enough for one focused intent; the planner
+	// re-dispatches "continue" when a run ends exhausted. Only touches the untouched
+	// default (0), never a value an operator set.
+	if v, _, _ := d.GetSetting("worker_max_turns_default_v1"); v != "true" {
+		if _, err := d.Exec(`UPDATE agents SET max_turns=40 WHERE key='worker' AND COALESCE(max_turns,0)=0`); err != nil {
+			return fmt.Errorf("seed worker max_turns default: %w", err)
+		}
+		_ = d.SetSetting("worker_max_turns_default_v1", "true")
+	}
 	// Seed the built-in browser (Playwright) MCP once — DISABLED by default (用户
 	// 需要时自行启用), no proxy by default. The traffic-capture toggle injects/strips
 	// the recording proxy + CA at runtime (server.Manager.syncBrowserMCPProxy).
@@ -341,7 +352,8 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // declares `mcps: ScopeSentry`, which only takes effect once it's made visible and
 // that MCP is enabled/configured.
 var builtinSkillVisibility = map[string][]string{
-	"api-recon": {"auto", "pentest", "worker"},
+	"api-recon":     {"auto", "pentest", "worker"},
+	"recon-toolbox": {"auto", "pentest", "worker"}, // pinned ProjectDiscovery tools in the image (Dockerfile recon-tools stage)
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default

@@ -76,7 +76,23 @@ func guardPanic(t actool.CoreTool) actool.CoreTool { return &guardedTool{CoreToo
 
 type guardedTool struct{ actool.CoreTool }
 
-func (g *guardedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (res actool.Result, err error) {
+func (g *guardedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
+	// Worker loop guard (loopguard.go): refuse a call that only repeats a
+	// detected fail/poll loop, and append any pending notice to the result.
+	if lg := loopGuardFrom(ctx); lg != nil {
+		if refusal, refused := lg.beforeCall(g.Name(), in); refused {
+			return refusal, nil
+		}
+		res, err := g.call(ctx, in, tc)
+		if err != nil { // same conversion the harness applies, so the notice is not lost
+			res, err = actool.Errorf("Error: "+err.Error()), nil
+		}
+		return lg.afterCall(res), nil
+	}
+	return g.call(ctx, in, tc)
+}
+
+func (g *guardedTool) call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (res actool.Result, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("[tools] %s panic: %v\n%s", g.Name(), r, debug.Stack())
