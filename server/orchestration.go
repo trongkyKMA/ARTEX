@@ -630,7 +630,7 @@ func (s *Server) reseedMainAgentPrompt() {
 // 找回。settings flag 守卫 → 只做一次。全新库无需处理(SeedPromptIfEmpty 已 seed 最新默认)。与
 // reseedGoalsPrompt 完全同构。
 func (s *Server) reseedPlannerPrompt() {
-	const flag = "planner_prompt_compact_realistic_v2"
+	const flag = "planner_prompt_exhausted_v3" // v3: hard floor allows declare_exhausted instead of reworded re-dispatch
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}

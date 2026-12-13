@@ -904,7 +904,11 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		case err != nil && ectx.Err() == nil:
 			log.Printf("[planner] task %s planning error: %v", t.ID, err)
 		case met:
-			log.Printf("[planner] task %s determined goals achieved: %s", t.ID, reason)
+			if agent.IsExhaustedReason(reason) {
+				log.Printf("[planner] task %s ended: in-scope directions exhausted (%s)", t.ID, reason)
+			} else {
+				log.Printf("[planner] task %s determined goals achieved: %s", t.ID, reason)
+			}
 			// 所有目标达成 → 持久化任务状态为 done（前端 DTO 会优先展示该终态）。
 			if err := e.m.SetTaskStatus(t.ID, "done"); err != nil {
 				log.Printf("[planner] task %s failed to persist completion: %v", t.ID, err)
