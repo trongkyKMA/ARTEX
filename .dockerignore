@@ -5,6 +5,7 @@ web/out
 server/webui/dist
 /artex
 data
+cveintel
 *.db
 transcripts
 bench/kv
