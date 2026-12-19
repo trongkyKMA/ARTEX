@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -23,6 +24,20 @@ import (
 // capture is on) to add to EVERY agent's base list — the DB tools table then
 // filters them per-agent binding. Empty/nil → no host tools this run (capture off).
 func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.CoreTool, map[string][]string)) {
+	// Skill-specific prompt hints (agent.skillGuidance) apply only when the skill is
+	// enabled for that agent AND installed, the same two things the Skill tool needs.
+	agent.SkillVisible = func(agentKey, skillName string) bool {
+		a, err := pg.GetAgentByKey(agentKey)
+		if err != nil || a == nil {
+			return false
+		}
+		names, err := pg.AgentSkillNames(a.ID)
+		if err != nil || !contains(names, skillName) {
+			return false
+		}
+		_, err = os.Stat(filepath.Join(skillDir, skillName, "SKILL.md"))
+		return err == nil
+	}
 	agent.ToolAugment = func(ctx context.Context, agentKey string) ([]actool.CoreTool, agent.DeferredInfo, func()) {
 		a, err := pg.GetAgentByKey(agentKey)
 		if err != nil || a == nil {
