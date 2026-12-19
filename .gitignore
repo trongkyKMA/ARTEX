@@ -1,6 +1,7 @@
 # backend
 /data/
 /keys/
+/cveintel/
 *.db
 *.db-wal
 *.db-shm

@@ -142,16 +142,18 @@ Then hand interesting web apps to the `api-recon` skill.
 
 ### 9. Optional nuclei (explicit, small)
 
-No templates are baked into the image and public template download is disabled. Use only a template directory the operator provided (e.g. under `/app/data/uploads/`), and always restrict it:
+No templates are baked into the image and public template download is disabled. Use only the operator's pinned mirror at `/app/cveintel/nuclei-templates` (read-only; see the `cve-verify` skill), and always restrict it:
 
 ```bash
-nuclei -l live-urls.txt -t "$TEMPLATES" -severity critical,high -tags exposure,misconfig \
-  -rl 20 -c 5 -timeout 10 -duc -ni $P -jsonl -o nuclei.jsonl >/dev/null
+TEMPLATES=/app/cveintel/nuclei-templates
+[ -d "$TEMPLATES" ] || echo "no template mirror - skip nuclei, tell the planner"
+nuclei -l live-urls.txt -t "$TEMPLATES" -severity critical,high -tags exposure,misconfig -etags intrusive,dos,fuzz \
+  -rl 10 -c 3 -timeout 10 -duc -ni $P -jsonl -o nuclei.jsonl >/dev/null
 # OAST templates only with the operator's server: replace -ni with -iserver "$INTERACTSH_SERVER" [-itoken ...]
 jq -r '[.info.severity, .["template-id"], .["matched-at"]] | @tsv' nuclei.jsonl
 ```
 
-Never run nuclei without `-severity`/`-tags` or `-id`. A nuclei hit is a **lead**: reproduce it manually before `report_finding`.
+Never run nuclei without `-severity`/`-tags` or `-id`, and never on more than the in-scope live URLs. A nuclei hit is a **lead**: reproduce it manually before `report_finding`. For CVE checks against a known product/version use the `cve-verify` skill (one template per candidate).
 
 ## Register assets
 
