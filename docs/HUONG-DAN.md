@@ -228,6 +228,8 @@ Lưu ý:
 
 Skill này giúp agent kiểm tra CVE đã công bố theo nền tảng và version của asset. **Version khớp CVE không phải là finding**: agent chỉ báo cáo khi tự kích hoạt được lỗi và có request/response làm bằng chứng. Các trường hợp còn lại được ghi thành fact với kết luận `not_affected`, `inconclusive` hoặc `needs_approval`.
 
+Skill được bật sẵn cho agent **Auto**, **Pentest** và **Worker** ở lần khởi động đầu tiên của bản có skill này, kể cả với database cũ. Tắt hoặc bật lại ở **System → Skill**; đã tắt thì khởi động lại vẫn giữ nguyên.
+
 **Kho tình báo** nằm ở `./cveintel` trên máy chủ, được mount vào `/app/cveintel`:
 
 | Đường dẫn | Nội dung | Ai ghi |
