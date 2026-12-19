@@ -144,6 +144,10 @@ func TestCVEApprovalFlow(t *testing.T) {
 	for _, n := range intents {
 		if strings.Contains(string(n.Payload), "CVE-2021-41773") && strings.Contains(string(n.Payload), approvalTag(rce)) {
 			dispatched++
+			// The operator's note must reach the worker as the binding limit.
+			if !strings.Contains(string(n.Payload), "操作员限定") || !strings.Contains(string(n.Payload), "id only") {
+				t.Fatalf("intent lacks the operator limit: %s", n.Payload)
+			}
 		}
 	}
 	if dispatched != 1 {

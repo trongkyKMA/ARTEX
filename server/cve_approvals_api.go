@@ -199,18 +199,25 @@ func (s *Server) decideCVEApproval(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	text := fmt.Sprintf("%s 人工批准：可执行 %s 的 needs_approval 步骤——%s。仅限该步骤所需的最小影响操作（如 id / whoami 级只读命令），不得扩大范围、不得写文件或持久化。", tag, fact.CVE, step)
+	text := fmt.Sprintf("%s 人工批准：可执行 %s 的 needs_approval 步骤——%s。", tag, fact.CVE, step)
 	if note != "" {
-		text += " 操作员备注：" + note
+		// The operator's note is the binding limit; examples would only widen it.
+		text += " 操作员限定（必须严格遵守，超出即视为未获批准）：" + note + "。不得扩大范围、不得写文件或持久化。"
+	} else {
+		text += "仅限该步骤所需的最小影响操作（如单条 id 级只读命令），不得扩大范围、不得写文件或持久化。"
 	}
 	cid, err := t.Store.AddConstraint("allow", text, "human")
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	limit := ""
+	if note != "" {
+		limit = "操作员限定（必须严格遵守，超出即视为未获批准）：" + note + "。"
+	}
 	payload := map[string]any{"summary": fmt.Sprintf(
-		"执行已获人工批准的 cve-verify needs_approval 步骤（%s，事实 #%d）：%s。授权依据：操作约束「%s」。按 cve-verify 规则只做该步骤所需的最小影响验证并保留请求/响应证据：成立则 report_finding，不成立则记录事实。",
-		fact.CVE, factID, step, tag)}
+		"执行已获人工批准的 cve-verify needs_approval 步骤（%s，事实 #%d）：%s。授权依据：操作约束「%s」。%s按 cve-verify 规则只做该步骤所需的最小影响验证并保留请求/响应证据：成立则 report_finding，不成立则记录事实。",
+		fact.CVE, factID, step, tag, limit)}
 	if len(fact.Anchors) > 0 {
 		payload["asset_ids"] = fact.Anchors
 	}
