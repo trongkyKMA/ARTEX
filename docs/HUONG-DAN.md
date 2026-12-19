@@ -238,6 +238,7 @@ Skill được bật sẵn cho agent **Auto**, **Pentest** và **Worker** ở l�
 | `cveintel/cve/epss.json` | Điểm EPSS của mọi CVE | `cve_sync.py` (root) |
 | `cveintel/cve/nuclei-index.json` | CVE → template nuclei trong mirror | `cve_sync.py` (root) |
 | `cveintel/cve/nvd/` | Index NVD cục bộ: chỉ CVE của các sản phẩm trong `tech2cpe.json` (khoảng 25 MB) | `cve_sync.py` (root) |
+| `cveintel/cve/v5/` | Lấp chỗ trống từ CVE List V5: CVE mới mà NVD chưa phân tích, lấy version do vendor (CNA) hoặc CISA khai (khoảng 2 MB) | `cve_sync.py` (root) |
 | `cveintel/nuclei-templates/` | Mirror `projectdiscovery/nuclei-templates`, ghim theo tag | Operator, cập nhật tay |
 | `cveintel/TEMPLATES_TAG` | Tag mirror đang dùng | Operator |
 
@@ -254,7 +255,9 @@ docker compose up -d artex
 docker compose exec artex python3 /app/skills/cve-verify/scripts/cve_sync.py
 ```
 
-Dòng cuối in ra số CVE trong KEV, số dòng EPSS, trạng thái index NVD và số CVE có template. Lần đầu, `cve_sync.py` tải toàn bộ feed NVD theo năm (khoảng 250 MB) để dựng index NVD cục bộ; mất 2–3 phút, RAM tối đa khoảng 200 MB. Các lần sau chỉ tải feed `-modified` (khoảng 4 MB, vài giây); index được dựng lại toàn bộ khi đã cũ hơn 7 ngày hoặc khi `tech2cpe.json` thay đổi. **Kiểm tra quyền**: agent đọc được nhưng không ghi được (lệnh `touch` phải báo `Permission denied`):
+Dòng cuối in ra số CVE trong KEV, số dòng EPSS, trạng thái index NVD và số CVE có template. Lần đầu, `cve_sync.py` tải toàn bộ feed NVD theo năm (khoảng 250 MB) để dựng index NVD cục bộ; mất 2–3 phút, RAM tối đa khoảng 200 MB. Các lần sau chỉ tải feed `-modified` (khoảng 4 MB, vài giây); index được dựng lại toàn bộ khi đã cũ hơn 7 ngày hoặc khi `tech2cpe.json` thay đổi.
+
+Cùng lần đầu đó, `cve_sync.py` còn tải bản đầy đủ của **CVE List V5** (khoảng 700 MB, cần thêm khoảng 800 MB đĩa tạm khi đọc; mất khoảng 4 phút, RAM tối đa khoảng 450 MB) để lấp chỗ trống: NVD thường chậm vài tuần mới phân tích CVE mới, trong thời gian đó index NVD không khớp được các CVE này. Phần V5 chỉ giữ CVE **NVD chưa phân tích**, và tự bỏ ngay khi NVD phân tích xong. Trong kết quả của `cve_lookup.py`, cột `source` cho biết nguồn: `nvd`, `cisa-adp` hoặc `cna` (version do vendor tự khai, trừ 5 điểm và agent phải xác nhận version từ nguồn thứ hai). Các lần sau chỉ tải delta hằng ngày (khoảng 5 MB mỗi ngày); thiếu quá 14 ngày thì tải lại bản đầy đủ. Bỏ phần này bằng `--skip-v5`. **Kiểm tra quyền**: agent đọc được nhưng không ghi được (lệnh `touch` phải báo `Permission denied`):
 
 ```bash
 docker compose exec artex artex-exec sh -c 'head -c 80 /app/cveintel/cve/kev.json; echo; touch /app/cveintel/cve/x'
@@ -276,7 +279,7 @@ python3 skills/cve-verify/scripts/cve_sync.py --fetch-only ./cve-import
 docker compose exec artex python3 /app/skills/cve-verify/scripts/cve_sync.py --import /app/cveintel/cve/import
 ```
 
-Lần đầu (`--fetch-only`) tải KEV, EPSS và mọi feed NVD theo năm (khoảng 250 MB). Lần cập nhật sau chỉ cần `--fetch-only ./cve-import --nvd-modified-only` (khoảng 20 MB) nếu cách lần trước không quá 8 ngày; nếu lâu hơn thì tải lại đầy đủ. Mirror template cũng chép sang theo cách này. Khi index cũ hơn 8 ngày, `cve_lookup.py` in cảnh báo để agent biết CVE mới có thể bị thiếu. Đặt cron chạy `cve_sync.py` trên máy chủ offline là vô ích, vì nó không tải được gì.
+Lần đầu (`--fetch-only`) tải KEV, EPSS, mọi feed NVD theo năm và bản đầy đủ của CVE List V5 (tổng khoảng 1 GB). Lần cập nhật sau chỉ cần `--fetch-only ./cve-import --nvd-modified-only` (khoảng 90 MB: feed `-modified` và delta V5 của 14 ngày gần nhất) nếu cách lần trước không quá 8 ngày; nếu lâu hơn thì tải lại đầy đủ. Khi import, máy chủ tự bỏ qua delta đã có. Mirror template cũng chép sang theo cách này. Khi index cũ hơn 8 ngày, `cve_lookup.py` in cảnh báo để agent biết CVE mới có thể bị thiếu. Đặt cron chạy `cve_sync.py` trên máy chủ offline là vô ích, vì nó không tải được gì.
 
 **Cập nhật mirror template** (làm tay, sau khi xem changelog của tag mới): `git -C cveintel/nuclei-templates fetch --depth 1 origin tag <TAG>`, `git -C cveintel/nuclei-templates checkout <TAG>`, ghi tag vào `cveintel/TEMPLATES_TAG`, chạy lại `chmod` và `cve_sync.py`.
 
