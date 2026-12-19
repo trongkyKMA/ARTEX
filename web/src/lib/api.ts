@@ -28,6 +28,7 @@ import type {
   ConvTokenSummary,
   CoverageAssetRefs,
   CoverageGraphData,
+  CVEApproval,
   DailyTokenBucket,
   DeleteTaskOptions,
   DeleteTaskResult,
@@ -401,6 +402,14 @@ export const api = {
     get<{ constraints: TaskConstraint[] | null }>(`/tasks/${id}/constraints`).then((response) => ({
       constraints: arr(response.constraints),
     })),
+  // cve-verify needs_approval 待批项（人工批准/拒绝 tier-3 步骤）。
+  cveApprovals: (id: string) =>
+    get<{ items: CVEApproval[] | null }>(`/tasks/${id}/cve-approvals`).then((response) => ({
+      items: arr(response.items),
+    })),
+  // 批准：写 allow 约束 + 直投意图并唤醒任务；拒绝：写 deny 约束。
+  decideCVEApproval: (id: string, factId: string, decision: "approve" | "reject", note: string) =>
+    post<CVEApproval>(`/tasks/${id}/cve-approvals/${factId}`, { decision, note }),
   // 新增约束（不通知 planner，下一轮规划自然读到）。
   addConstraint: (id: string, text: string, kind: TaskConstraint["kind"]) =>
     post<TaskConstraint>(`/tasks/${id}/constraints`, { text, kind }),

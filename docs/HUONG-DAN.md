@@ -290,6 +290,11 @@ Lần đầu (`--fetch-only`) tải KEV, EPSS, mọi feed NVD theo năm và bả
 
 **Dùng skill:** `cve-verify` đã được bật sẵn cho Auto, Pentest và Worker (xem đầu mục này), không cần bật tay. Nếu agent báo "unknown skill", kiểm tra lại ở **System → Skill**. Tạo task với goal kiểu: *"Use the cve-verify skill on every in-scope HTTP service: fingerprint, list CVE candidates, verify each candidate with the safe verification ladder, and record a verdict (confirmed / not_affected / inconclusive / needs_approval) for each one."*
 
+**Duyệt các bước `needs_approval`:** bước có tác động (tier 3: chạy lệnh, ghi file…) không bao giờ được agent tự làm hay tự "duyệt". Mỗi fact `[CVE] CVE-… needs_approval …` hiện trong khung **CVE approvals** ở tab **Overview** của task:
+- **Approve**: tạo một operation constraint *Allow* có trích dẫn bước đó (kèm ghi chú nếu nhập), giao thẳng một intent để worker thực hiện ở mức tác động tối thiểu, và cho task chạy lại nếu task đã kết thúc hoặc đang tạm dừng.
+- **Reject**: tạo một constraint *Deny*, agent không được làm bước đó hay biến thể của nó.
+- Muốn đổi quyết định thì xoá constraint tương ứng trong **Operation constraints**, mục sẽ quay về trạng thái chờ. Chỉ duyệt khi giấy phép/CR của đợt kiểm thử cho phép thao tác đó.
+
 **Giới hạn của giai đoạn này:** chưa có matcher tự động, trang CVE hay dispatch. Agent tự chạy `cve_lookup.py` trong lượt làm việc. Các phần tự động nằm ở giai đoạn 2 (`CVE-AUTO-VERIFY-PLAN.md`).
 
 ---
