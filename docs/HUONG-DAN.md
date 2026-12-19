@@ -288,7 +288,7 @@ Lần đầu (`--fetch-only`) tải KEV, EPSS, mọi feed NVD theo năm và bả
 - `CVEINTEL_PROXY`: nếu máy chủ chỉ ra Internet qua proxy công ty. Request tới NVD/KEV/EPSS **không** đi qua proxy ghi traffic, để không lẫn vào bằng chứng. Có thể dùng cả cho `--fetch-only`.
 - `INTERACTSH_SERVER`: chỉ khi muốn chạy template cần callback OAST, và phải là server của mình.
 
-**Gán skill:** vào **System → Skill**, bật `cve-verify` cho Worker (và Pentest nếu dùng). Tạo task với goal kiểu: *"Use the cve-verify skill on every in-scope HTTP service: fingerprint, list CVE candidates, verify each candidate with the safe verification ladder, and record a verdict (confirmed / not_affected / inconclusive / needs_approval) for each one."*
+**Dùng skill:** `cve-verify` đã được bật sẵn cho Auto, Pentest và Worker (xem đầu mục này), không cần bật tay. Nếu agent báo "unknown skill", kiểm tra lại ở **System → Skill**. Tạo task với goal kiểu: *"Use the cve-verify skill on every in-scope HTTP service: fingerprint, list CVE candidates, verify each candidate with the safe verification ladder, and record a verdict (confirmed / not_affected / inconclusive / needs_approval) for each one."*
 
 **Giới hạn của giai đoạn này:** chưa có matcher tự động, trang CVE hay dispatch. Agent tự chạy `cve_lookup.py` trong lượt làm việc. Các phần tự động nằm ở giai đoạn 2 (`CVE-AUTO-VERIFY-PLAN.md`).
 
