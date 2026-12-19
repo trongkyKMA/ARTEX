@@ -62,3 +62,7 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
 )
+
+// Patched copy: request-targets with invalid percent escapes reach the target
+// unchanged (see third_party/go-mitmproxy/PATCHES.md).
+replace github.com/lqqyt2423/go-mitmproxy => ./third_party/go-mitmproxy
