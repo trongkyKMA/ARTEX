@@ -26,7 +26,7 @@ Checklist triển khai bản fork `trongkyKMA/ARTEX` lên một VPS Linux, chạ
 | Hạng mục | Yêu cầu |
 |---|---|
 | VPS | Ubuntu 22.04/24.04 LTS, x86_64 (arm64 cũng được). **≥ 4 vCPU, 8 GB RAM, 40 GB SSD** (tối thiểu 2 vCPU / 4 GB nếu không build trên VPS) |
-| Mạng ra | VPS phải tới được **target trong phạm vi** và **API LLM** (DeepSeek/GLM/…) |
+| Mạng ra | VPS phải tới được **target trong phạm vi** và **API LLM** (DeepSeek/GLM/…). Nếu dùng skill `cve-verify`: thêm `services.nvd.nist.gov`, `www.cisa.gov` (dự phòng: `raw.githubusercontent.com`, bản mirror KEV chính thức của CISA), `epss.cyentia.com` (443), và `github.com` lúc mirror template |
 | SOC / WAF | Báo trước IP public của VPS để whitelist. ARTEX không gắn dấu hiệu riêng vào request, nên phía target chỉ nhận ra qua IP nguồn |
 | Quyền repo | Tài khoản GitHub là collaborator của repo private `trongkyKMA/ARTEX` |
 | LLM | API key của nhà cung cấp, nhập trên giao diện sau khi cài |
@@ -295,6 +295,7 @@ docker image prune -f                  # dọn image cũ (tuỳ chọn)
 - Tạo lại container sẽ ngắt các intent đang chạy; khi lên lại, chúng được đưa về hàng chờ và chạy lại.
 - `./keys` được giữ nên không ai bị đăng xuất.
 - Hoặc dùng `./update.sh` (chọn Docker), script tự `git pull` và build lại.
+- **Skill `cve-verify` (tuỳ chọn):** lần đầu dùng phiên bản có mount `./cveintel`, làm các bước cài đặt kho tình báo, mirror template, sync và cron ở HUONG-DAN §7.1. Backup không cần kho này: sync lại được bất cứ lúc nào.
 
 ---
 
@@ -302,6 +303,7 @@ docker image prune -f                  # dọn image cũ (tuỳ chọn)
 
 - **Cổng:** 8787 chỉ nghe ở `127.0.0.1`; 8788 (proxy ghi traffic) luôn chỉ ở loopback. Kiểm tra bằng `sudo ss -ltnp | grep -E '8787|8788'`: phải thấy `127.0.0.1:…`, không được có `0.0.0.0:…`.
 - **Giới hạn mạng ra (egress):** dùng firewall dạng allowlist (`ufw default deny outgoing` + allow tới dải target và API LLM, hoặc security group của nhà cung cấp VPS). Đây là lớp chặn chính; intercept và constraint là lớp phụ.
+- **Kho tình báo CVE** (`./cveintel`): giữ quyền root `0755`/`0644`, không `chmod 777` cho tiện. Agent chỉ được đọc; nếu agent ghi được thì có thể bị lợi dụng để đổi template mà lần sau nuclei sẽ chạy.
 - **Dữ liệu gửi cho LLM:** nội dung trao đổi của agent (response của target, evidence, finding) được gửi tới nhà cung cấp LLM. Cân nhắc yêu cầu về nơi lưu trữ dữ liệu và chính sách nội bộ (Thông tư 77, PCI-DSS) trước khi chạy trên hệ thống thật. Ưu tiên môi trường UAT/staging và dữ liệu test.
 - **Bí mật:** `.env` (mật khẩu DB), `./keys/jwt.key` (ai có file này giả được phiên đăng nhập) và backup đều để quyền `600`/`700`. Không commit, không chép lên chỗ dùng chung.
 - **Mật khẩu admin:** dài, ngẫu nhiên. Đổi mật khẩu sẽ đăng xuất mọi phiên khác. Quên mật khẩu: `./reset-password.sh -m docker`.

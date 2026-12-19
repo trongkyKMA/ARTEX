@@ -211,6 +211,7 @@ Skill là bộ hướng dẫn và script mà agent tự nạp khi gặp việc p
 | `api-recon` | Worker, Pentest, Auto | Thu thập API endpoint, route, tham số của web app (tĩnh từ JS bundle + chạy Chrome headless) | Chạy tốt nhất trong Docker image |
 | `playwright-cli` | Worker, Pentest (gán một lần khi cài mới) | Điều khiển trình duyệt headless: trang SPA/JS, luồng đăng nhập nhiều bước, xác minh XSS phía client, kiểm tra cookie/localStorage, chụp snapshot làm bằng chứng | Image Docker có sẵn, cùng Chromium đúng phiên bản. Khi bật ghi traffic, request của trình duyệt được ghi làm bằng chứng và lỗi chứng chỉ của proxy được bỏ qua tự động |
 | `scopesentry` | (tắt) | Lấy asset từ nền tảng ScopeSentry qua MCP | Cần instance ScopeSentry; cấu hình ở **Asset sync** |
+| `cve-verify` | (gán tay cho Worker, Pentest) | Từ fingerprint (httpx tech, header `Server`, endpoint lộ version) tìm CVE ứng viên, xếp hạng theo KEV/EPSS/CVSS, rồi xác minh an toàn: version từ nguồn thứ hai, chạy đúng một template nuclei đã ghim, PoC chỉ đọc | Operator phải sync kho tình báo và mirror template (§7.1) |
 
 Lưu ý:
 - Trang Skill chỉ hiện số lượt gọi **khi agent thực sự gọi skill**. Để agent dùng `api-recon`, task cần có goal hoặc intent liên quan tới web app (xem §9). Planner dùng model mạnh cũng giúp ích.
@@ -222,6 +223,56 @@ Lưu ý:
   - Đặt biến môi trường `PLAYWRIGHT_MCP_BROWSER=chromium` cho process ARTEX. Nếu không, CLI tìm Google Chrome ở `/opt/google/chrome` và báo lỗi.
 - **`api-recon` khi chạy trực tiếp (không Docker):** pha runtime (`runtime_harvest.js`) mặc định tìm trình duyệt ở `/usr/bin/chromium`. Nếu máy không có, đặt biến `CHROMIUM=<đường dẫn tới chrome>` cho process ARTEX (hoặc khoá `"chromium"` trong config của skill). Image Docker đã tạo sẵn `/usr/bin/chromium` trỏ tới Chromium của Playwright.
 - Kiểm tra nhanh trong container: `docker compose exec artex playwright-cli open https://example.com`, rồi `playwright-cli snapshot`, rồi `playwright-cli close`.
+
+### 7.1. CVE verification (skill `cve-verify`)
+
+Skill này giúp agent kiểm tra CVE đã công bố theo nền tảng và version của asset. **Version khớp CVE không phải là finding**: agent chỉ báo cáo khi tự kích hoạt được lỗi và có request/response làm bằng chứng. Các trường hợp còn lại được ghi thành fact với kết luận `not_affected`, `inconclusive` hoặc `needs_approval`.
+
+**Kho tình báo** nằm ở `./cveintel` trên máy chủ, được mount vào `/app/cveintel`:
+
+| Đường dẫn | Nội dung | Ai ghi |
+|---|---|---|
+| `cveintel/cve/kev.json` | Danh mục CISA KEV | `cve_sync.py` (root) |
+| `cveintel/cve/epss.json` | Điểm EPSS của mọi CVE | `cve_sync.py` (root) |
+| `cveintel/cve/nuclei-index.json` | CVE → template nuclei trong mirror | `cve_sync.py` (root) |
+| `cveintel/nuclei-templates/` | Mirror `projectdiscovery/nuclei-templates`, ghim theo tag | Operator, cập nhật tay |
+| `cveintel/TEMPLATES_TAG` | Tag mirror đang dùng | Operator |
+
+Kho này cố ý nằm **ngoài** `./data`: sandbox khoá mọi thư mục con của `/app/data` cho riêng root, còn agent phải đọc được kho này. Agent chạy bằng uid riêng nên chỉ đọc được, không sửa được index hay template.
+
+**Cài đặt lần đầu** (chạy trên máy chủ, trong thư mục cài ARTEX; nhớ pause task trước vì bước `up -d` tạo lại container):
+
+```bash
+mkdir -p cveintel/cve && chmod 755 cveintel cveintel/cve
+TAG=<tag mới nhất, ví dụ v10.x.y>
+git clone --depth 1 --branch "$TAG" https://github.com/projectdiscovery/nuclei-templates.git cveintel/nuclei-templates
+echo "$TAG" > cveintel/TEMPLATES_TAG && chmod -R u=rwX,go=rX cveintel
+docker compose up -d artex
+docker compose exec artex python3 /app/skills/cve-verify/scripts/cve_sync.py
+```
+
+Dòng cuối in ra số CVE trong KEV, số dòng EPSS và số CVE có template. **Kiểm tra quyền**: agent đọc được nhưng không ghi được (lệnh `touch` phải báo `Permission denied`):
+
+```bash
+docker compose exec artex artex-exec sh -c 'head -c 80 /app/cveintel/cve/kev.json; echo; touch /app/cveintel/cve/x'
+```
+
+**Đồng bộ hằng ngày** (cron trên máy chủ, 03:15, tránh giờ backup):
+
+```bash
+(crontab -l 2>/dev/null; echo "15 3 * * * cd $(pwd) && docker compose exec -T artex python3 /app/skills/cve-verify/scripts/cve_sync.py >> $(pwd)/cveintel/cve-sync.log 2>&1") | crontab -
+```
+
+**Cập nhật mirror template** (làm tay, sau khi xem changelog của tag mới): `git -C cveintel/nuclei-templates fetch --depth 1 origin tag <TAG>`, `git -C cveintel/nuclei-templates checkout <TAG>`, ghi tag vào `cveintel/TEMPLATES_TAG`, chạy lại `chmod` và `cve_sync.py`.
+
+**Tuỳ chọn:**
+- `NVD_API_KEY`: API key miễn phí của NVD giúp tra nhanh hơn (0,7 giây thay vì 6 giây mỗi request). Kiểm tra xem biến này có tới được Bash của agent không trước khi dựa vào nó.
+- `CVEINTEL_PROXY`: nếu máy chủ chỉ ra Internet qua proxy công ty. Request tới NVD/KEV/EPSS **không** đi qua proxy ghi traffic, để không lẫn vào bằng chứng.
+- `INTERACTSH_SERVER`: chỉ khi muốn chạy template cần callback OAST, và phải là server của mình.
+
+**Gán skill:** vào **System → Skill**, bật `cve-verify` cho Worker (và Pentest nếu dùng). Tạo task với goal kiểu: *"Use the cve-verify skill on every in-scope HTTP service: fingerprint, list CVE candidates, verify each candidate with the safe verification ladder, and record a verdict (confirmed / not_affected / inconclusive / needs_approval) for each one."*
+
+**Giới hạn của giai đoạn này:** chưa có matcher tự động, trang CVE hay dispatch. Agent tự chạy `cve_lookup.py` trong lượt làm việc. Các phần tự động nằm ở giai đoạn 2 (`CVE-AUTO-VERIFY-PLAN.md`).
 
 ---
 
