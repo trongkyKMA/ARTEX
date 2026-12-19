@@ -12,6 +12,7 @@
 - **`cve-verify` 用 CVE List V5 补齐 NVD 尚未分析的 CVE**：NVD 对新 CVE 的分析常滞后数周，期间本地 NVD 索引无法匹配。`cve_sync.py` 现在额外同步 CVE List V5（首次约 700 MB 基线，之后每日约 5 MB 增量，离线模式同样支持），只收录 NVD 尚无配置的 CVE：优先使用 CISA ADP 提供的 CPE，其次按名称匹配 CNA 声明的受影响版本；一旦 NVD 完成分析即自动移除。`cve_lookup.py` 输出新增 `source` 列（`nvd` / `cisa-adp` / `cna`），`cna` 来源扣 5 分，并要求先以第二来源确认版本。
 - **`cve-verify` 支持离线**：`cve_sync.py` 从 NVD 2.0 年度 feed 构建本地 NVD 索引（只保留 `tech2cpe.json` 中的产品，约 25 MB），之后每日只拉 `-modified` feed；无外网的服务器可在联网机器上 `--fetch-only` 下载，拷贝后 `--import` 导入。`cve_lookup.py` 优先查本地索引，只有索引中没有的产品才访问 NVD API。同时修正在线查询：`virtualMatchString` 带版本号时 NVD 不应用版本区间，会漏掉区间型 CVE（如 httpd 2.4.49 漏掉 CVE-2024-38475），现改为按产品查询、本地比较版本，与本地索引结果一致。
 - **威胁情报库独立挂载到 `/app/cveintel`**：KEV、EPSS 与模板索引由运维以 root 运行 `cve_sync.py` 每日同步；该目录位于 `/app/data` 之外，agent 的低权限 uid 只读、不可写，无法篡改索引或模板。`recon-toolbox` 的 nuclei 步骤同步改为只用这份镜像，速率降到 `-rl 10` 并排除 intrusive/dos/fuzz 标签。
+- **规划者与执行者会主动使用 `cve-verify`**：此前任务目标若未明确提到 CVE，规划者识别出版本后会凭模型记忆挑一个 CVE 写进意图，worker 照做、从不查本地 CVE 库，PoC 被挡住时还记成“不可利用”。现在当 worker 可见 `cve-verify` 时，规划者提示词末尾自动追加规则：识别出具体产品版本即派一条“用 cve-verify 核验”的意图，不凭记忆选单个 CVE；PoC 未触发只算 inconclusive；`needs_approval`（tier 3）只有人类能批准，规划者不得自行“批准”并派执行意图。Worker 与 Pentest 同样追加加载 skill、遵守判定与审批规则的提示。该段由代码追加、不写入可编辑提示词，已有部署无需修改提示词；在「系统 → Skill」中对 Worker 关闭 `cve-verify` 后此提示随之消失。
 
 ## [0.3.15] - 2026-10-07
 
