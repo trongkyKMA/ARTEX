@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 流量
+
+#### 修复的问题
+
+- **录制代理不再拦截含非法百分号编码的请求**：此前请求目标里出现 `%%32%65` 这类非法转义（如 CVE-2021-42013 的载荷）时，Go 的 `net/http` 在进入代理前就直接回复纯文本 `400 Bad Request`，请求既没有到达目标也没有被录制，CVE 核验只能记为 inconclusive。现在随附打过补丁的 go-mitmproxy v1.9.2（`third_party/go-mitmproxy`，说明见其中 `PATCHES.md`）：对 HTTP/1.x 请求（明文代理与 HTTPS 解密后的连接）把原始请求目标逐字节发往目标，并按原样录制；请求体、CONNECT 隧道与 WebSocket 不受影响。HTTP/2 仍不支持此类目标，需用 `curl --http1.1`。
+
 ### Skill
 
 #### 新增的功能

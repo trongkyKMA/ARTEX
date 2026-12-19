@@ -20,6 +20,11 @@ type Request struct {
 	Header http.Header
 	Body   []byte
 
+	// RawURI is the request-target exactly as the client sent it, set only when
+	// net/http could not parse it (ARTEX patch, rawtarget.go). URL then holds a
+	// parseable equivalent; the upstream request uses RawURI.
+	RawURI string
+
 	raw *http.Request
 }
 

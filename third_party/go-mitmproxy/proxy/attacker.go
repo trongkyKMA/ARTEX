@@ -133,7 +133,7 @@ func (a *attacker) serveConn(clientTlsConn *tls.Conn, connCtx *ConnContext) {
 	}
 
 	a.listener.accept(&attackerConn{
-		Conn:    clientTlsConn,
+		Conn:    newRawTargetConn(clientTlsConn), // ARTEX patch: see rawtarget.go
 		connCtx: connCtx,
 	})
 }
@@ -147,6 +147,7 @@ func (a *attacker) ServeHTTP(res http.ResponseWriter, req *http.Request) {
 	}
 
 	if strings.EqualFold(req.Header.Get("Connection"), "Upgrade") && strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
+		req.Header.Del(rawTargetHeader) // ARTEX patch
 		f := newFlow()
 		f.Request = newRequest(req)
 		f.ConnContext = req.Context().Value(connContextKey).(*ConnContext)
@@ -508,8 +509,14 @@ func (a *attacker) attack(res http.ResponseWriter, req *http.Request) {
 		}
 	}()
 
+	// ARTEX patch: a request-target net/http could not parse arrives fixed up,
+	// with the original in rawTargetHeader (rawtarget.go).
+	rawTarget := req.Header.Get(rawTargetHeader)
+	req.Header.Del(rawTargetHeader)
+
 	f := newFlow()
 	f.Request = newRequest(req)
+	f.Request.RawURI = rawTarget
 	f.ConnContext = req.Context().Value(connContextKey).(*ConnContext)
 	defer f.finish()
 
@@ -575,6 +582,15 @@ func (a *attacker) attack(res http.ResponseWriter, req *http.Request) {
 	for key, value := range f.Request.Header {
 		for _, v := range value {
 			proxyReq.Header.Add(key, v)
+		}
+	}
+	// ARTEX patch: send the client's original request-target bytes, unless an
+	// addon rewrote the URL (then its URL wins).
+	if f.Request.RawURI != "" && f.Request.URL.Host == rawReqUrlHost && f.Request.URL.Scheme == rawReqUrlScheme {
+		if opaque, ok := originalTarget(f.Request.RawURI); ok {
+			proxyReq.URL.Opaque = opaque
+			proxyReq.URL.RawQuery = ""
+			proxyReq.URL.ForceQuery = false
 		}
 	}
 

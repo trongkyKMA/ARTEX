@@ -3,7 +3,6 @@ package proxy
 import (
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 
@@ -60,8 +59,11 @@ func transfer(log *log.Entry, server, client io.ReadWriteCloser) {
 		server.Close()
 
 		if clientConn, ok := client.(*wrapClientConn); ok {
-			err := clientConn.Conn.(*net.TCPConn).CloseRead()
-			log.Debugln("clientConn.Conn.(*net.TCPConn).CloseRead()", err)
+			// ARTEX patch: see entry.go (wrapped client conns).
+			if cr, ok := clientConn.Conn.(interface{ CloseRead() error }); ok {
+				err := cr.CloseRead()
+				log.Debugln("clientConn CloseRead()", err)
+			}
 		}
 
 		select {

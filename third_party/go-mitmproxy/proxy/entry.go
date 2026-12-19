@@ -25,6 +25,7 @@ func (l *wrapListener) Accept() (net.Conn, error) {
 	}
 
 	proxy := l.proxy
+	c = newRawTargetConn(c) // ARTEX patch: see rawtarget.go
 	wc := newWrapClientConn(c, proxy)
 	connCtx := newConnContext(wc, proxy)
 	wc.connCtx = connCtx
@@ -122,7 +123,11 @@ func (c *wrapServerConn) Close() error {
 	}
 
 	if !c.connCtx.ClientConn.Tls {
-		c.connCtx.ClientConn.Conn.(*wrapClientConn).Conn.(*net.TCPConn).CloseRead()
+		// ARTEX patch: the client conn may be wrapped (rawTargetConn), so ask for
+		// CloseRead instead of asserting *net.TCPConn.
+		if cr, ok := c.connCtx.ClientConn.Conn.(*wrapClientConn).Conn.(interface{ CloseRead() error }); ok {
+			cr.CloseRead()
+		}
 	} else {
 		// if keep-alive connection close
 		if !c.connCtx.closeAfterResponse {

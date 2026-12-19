@@ -491,7 +491,15 @@ func (t *Traffic) record(f *mproxy.Flow) {
 
 	ct := f.Response.Header.Get("Content-Type")
 	url := f.Request.URL.String()
-	reqHead := fmt.Sprintf("%s %s %s\n%s", method, f.Request.URL.RequestURI(), f.Request.Proto, requestHeaderLines(f.Request))
+	requestURI := f.Request.URL.RequestURI()
+	// A request-target with an invalid percent escape (e.g. ".%%32%65") reached
+	// the target byte for byte (third_party/go-mitmproxy rawtarget.go): record
+	// those bytes, not the parseable stand-in, so the evidence shows what was sent.
+	if raw := rawRequestURI(f.Request.RawURI); raw != "" {
+		requestURI = raw
+		url = f.Request.URL.Scheme + "://" + f.Request.URL.Host + raw
+	}
+	reqHead := fmt.Sprintf("%s %s %s\n%s", method, requestURI, f.Request.Proto, requestHeaderLines(f.Request))
 	respHead := fmt.Sprintf("HTTP %d\n%s", f.Response.StatusCode, headerLines(f.Response.Header))
 	// Bodies are spilled before the transaction opens: blob writes are filesystem
 	// work and must not sit inside the SQLite write lock.
@@ -669,6 +677,26 @@ func truncateUTF8(b []byte, n int) string {
 		b = b[:len(b)-1]
 	}
 	return string(b)
+}
+
+// rawRequestURI returns the origin-form part ("/path?query") of a raw
+// request-target, or "" when there is none.
+func rawRequestURI(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if i := strings.Index(raw, "://"); i >= 0 && !strings.HasPrefix(raw, "/") {
+		rest := raw[i+3:]
+		j := strings.IndexByte(rest, '/')
+		if j < 0 {
+			return ""
+		}
+		raw = rest[j:]
+	}
+	if !strings.HasPrefix(raw, "/") {
+		return ""
+	}
+	return raw
 }
 
 func nullIfEmpty(s string) any {
