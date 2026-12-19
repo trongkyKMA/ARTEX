@@ -149,6 +149,12 @@ func TestCVEApprovalFlow(t *testing.T) {
 	if dispatched != 1 {
 		t.Fatalf("dispatched %d approval intents, want 1", dispatched)
 	}
+	// The engine keeps a task with an active human intent running when the
+	// planner declares the goals met (engine.go), so the approved step is not
+	// cancelled under the worker.
+	if human, err := task.Store.HasActiveHumanIntent(); err != nil || !human {
+		t.Fatalf("HasActiveHumanIntent = %v, %v; want true", human, err)
+	}
 	trig := task.drainTriggers()
 	var approve, reject int
 	for _, ev := range trig {
