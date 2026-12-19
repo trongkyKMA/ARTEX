@@ -457,6 +457,19 @@ export interface TaskGoal {
 }
 
 // 约束管理卡片用的操作约束(allow=允许 / deny=禁止)。
+// cve-verify needs_approval item: an impactful (tier-3) step only a human may approve.
+export type CVEApprovalStatus = "pending" | "approved" | "rejected";
+export interface CVEApproval {
+  fact_id: string;
+  cve: string;
+  text: string;
+  status: CVEApprovalStatus;
+  constraint_id?: string;
+  decision?: string;
+  intent_id?: string;
+  ts: string;
+}
+
 export type ConstraintKind = "allow" | "deny";
 export interface TaskConstraint {
   id: string;

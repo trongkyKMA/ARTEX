@@ -909,6 +909,14 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			} else {
 				log.Printf("[planner] task %s determined goals achieved: %s", t.ID, reason)
 			}
+			// A human-dispatched intent (an approved cve-verify needs_approval
+			// step) is still open/running: do not end the task under it. The goals
+			// are met, so later wakes take the goalless branch above, which waits
+			// for the frontier to drain and then sets done.
+			if human, herr := t.Store.HasActiveHumanIntent(); herr == nil && human {
+				log.Printf("[planner] task %s goals met; waiting for human-dispatched intents before ending", t.ID)
+				break
+			}
 			// 所有目标达成 → 持久化任务状态为 done（前端 DTO 会优先展示该终态）。
 			if err := e.m.SetTaskStatus(t.ID, "done"); err != nil {
 				log.Printf("[planner] task %s failed to persist completion: %v", t.ID, err)

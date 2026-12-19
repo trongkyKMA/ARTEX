@@ -1808,6 +1808,20 @@ func (t *Task) NotifyHint(texts []string) {
 	t.Notify()
 }
 
+// NotifyApproval records a human decision on a cve-verify needs_approval step
+// (approved=true: an allow constraint plus direct intent intentID; false: a deny
+// constraint) and wakes the planner so the next round is told about it.
+func (t *Task) NotifyApproval(approved bool, intentID int64, constraintText string) {
+	summary := "reject"
+	if approved {
+		summary = "approve"
+	}
+	t.trigMu.Lock()
+	t.pendingTriggers = append(t.pendingTriggers, agent.TriggerEvent{Kind: "approval", IntentID: intentID, Summary: summary, Detail: constraintText})
+	t.trigMu.Unlock()
+	t.Notify()
+}
+
 // NotifyGoalDeleted records that the human deleted a goal (via 总览的目标管理), then
 // wakes the planner so the next round spells out which goal was removed. The event
 // survives an early-returning terminal round (drain happens after the gate).
