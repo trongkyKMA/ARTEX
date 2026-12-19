@@ -284,6 +284,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedPlaywrightSkillVisibilityV1(); err != nil {
 		return fmt.Errorf("seed playwright-cli skill visibility: %w", err)
 	}
+	if err := d.seedSkillVisibilityOnce("skill_visibility_cve_verify_v1", "cve-verify", "auto", "pentest", "worker"); err != nil {
+		return fmt.Errorf("seed cve-verify skill visibility: %w", err)
+	}
 	if err := d.seedDefaultInterceptRules(); err != nil {
 		return fmt.Errorf("seed intercept rules: %w", err)
 	}
@@ -390,6 +393,25 @@ INSERT INTO agent_skill_visibility(agent_id, skill_name, enabled)
 SELECT id, 'playwright-cli', true FROM agents WHERE key=$1
 ON CONFLICT (agent_id, skill_name) DO NOTHING`, key); err != nil {
 			return fmt.Errorf("skill playwright-cli → agent %s: %w", key, err)
+		}
+	}
+	return d.SetSetting(flag, "done")
+}
+
+// seedSkillVisibilityOnce binds a shipped skill to the given agents once per
+// database, gated by a settings flag (same policy as playwright-cli above): new
+// and existing databases get it on the next start, and an operator who later
+// turns it off for an agent (which deletes the row) keeps it off.
+func (d *DB) seedSkillVisibilityOnce(flag, skillName string, agentKeys ...string) error {
+	if v, _, _ := d.GetSetting(flag); v == "done" {
+		return nil
+	}
+	for _, key := range agentKeys {
+		if _, err := d.Exec(`
+INSERT INTO agent_skill_visibility(agent_id, skill_name, enabled)
+SELECT id, $2, true FROM agents WHERE key=$1
+ON CONFLICT (agent_id, skill_name) DO NOTHING`, key, skillName); err != nil {
+			return fmt.Errorf("skill %s → agent %s: %w", skillName, key, err)
 		}
 	}
 	return d.SetSetting(flag, "done")
