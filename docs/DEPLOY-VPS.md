@@ -26,7 +26,7 @@ Checklist triển khai bản fork `trongkyKMA/ARTEX` lên một VPS Linux, chạ
 | Hạng mục | Yêu cầu |
 |---|---|
 | VPS | Ubuntu 22.04/24.04 LTS, x86_64 (arm64 cũng được). **≥ 4 vCPU, 8 GB RAM, 40 GB SSD** (tối thiểu 2 vCPU / 4 GB nếu không build trên VPS) |
-| Mạng ra | VPS phải tới được **target trong phạm vi** và **API LLM** (DeepSeek/GLM/…). Nếu dùng skill `cve-verify`: thêm `nvd.nist.gov` (feed), `services.nvd.nist.gov` (API), `www.cisa.gov` (dự phòng: `raw.githubusercontent.com`, bản mirror KEV chính thức của CISA), `epss.cyentia.com` (443), và `github.com` lúc mirror template |
+| Mạng ra | VPS phải tới được **target trong phạm vi** và **API LLM** (DeepSeek/GLM/…). Nếu dùng skill `cve-verify`: thêm `nvd.nist.gov` (feed), `services.nvd.nist.gov` (API), `api.github.com` + `github.com` + `release-assets.githubusercontent.com` (CVE List V5), `www.cisa.gov` (dự phòng: `raw.githubusercontent.com`, bản mirror KEV chính thức của CISA), `epss.cyentia.com` (443), và `github.com` lúc mirror template |
 | SOC / WAF | Báo trước IP public của VPS để whitelist. ARTEX không gắn dấu hiệu riêng vào request, nên phía target chỉ nhận ra qua IP nguồn |
 | Quyền repo | Tài khoản GitHub là collaborator của repo private `trongkyKMA/ARTEX` |
 | LLM | API key của nhà cung cấp, nhập trên giao diện sau khi cài |

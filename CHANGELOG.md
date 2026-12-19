@@ -9,6 +9,7 @@
 #### 新增的功能
 
 - **新增 `cve-verify` skill（CVE 自动核验第一阶段）**：按资产指纹（httpx tech、`Server` 头、版本端点）查找已公开 CVE，按 KEV / EPSS / CVSS / 是否有 nuclei 模板打分排序，再按安全阶梯核验：第二来源确认版本 → 只跑一个钉住版本的 nuclei 模板 → 只读的最小检测 PoC，有破坏性的一律停在 `needs_approval`。版本匹配本身不算漏洞，只有亲自触发并留有请求/响应证据才 `report_finding`。
+- **`cve-verify` 用 CVE List V5 补齐 NVD 尚未分析的 CVE**：NVD 对新 CVE 的分析常滞后数周，期间本地 NVD 索引无法匹配。`cve_sync.py` 现在额外同步 CVE List V5（首次约 700 MB 基线，之后每日约 5 MB 增量，离线模式同样支持），只收录 NVD 尚无配置的 CVE：优先使用 CISA ADP 提供的 CPE，其次按名称匹配 CNA 声明的受影响版本；一旦 NVD 完成分析即自动移除。`cve_lookup.py` 输出新增 `source` 列（`nvd` / `cisa-adp` / `cna`），`cna` 来源扣 5 分，并要求先以第二来源确认版本。
 - **`cve-verify` 支持离线**：`cve_sync.py` 从 NVD 2.0 年度 feed 构建本地 NVD 索引（只保留 `tech2cpe.json` 中的产品，约 25 MB），之后每日只拉 `-modified` feed；无外网的服务器可在联网机器上 `--fetch-only` 下载，拷贝后 `--import` 导入。`cve_lookup.py` 优先查本地索引，只有索引中没有的产品才访问 NVD API。同时修正在线查询：`virtualMatchString` 带版本号时 NVD 不应用版本区间，会漏掉区间型 CVE（如 httpd 2.4.49 漏掉 CVE-2024-38475），现改为按产品查询、本地比较版本，与本地索引结果一致。
 - **威胁情报库独立挂载到 `/app/cveintel`**：KEV、EPSS 与模板索引由运维以 root 运行 `cve_sync.py` 每日同步；该目录位于 `/app/data` 之外，agent 的低权限 uid 只读、不可写，无法篡改索引或模板。`recon-toolbox` 的 nuclei 步骤同步改为只用这份镜像，速率降到 `-rl 10` 并排除 intrusive/dos/fuzz 标签。
 
