@@ -235,6 +235,7 @@ Skill này giúp agent kiểm tra CVE đã công bố theo nền tảng và vers
 | `cveintel/cve/kev.json` | Danh mục CISA KEV | `cve_sync.py` (root) |
 | `cveintel/cve/epss.json` | Điểm EPSS của mọi CVE | `cve_sync.py` (root) |
 | `cveintel/cve/nuclei-index.json` | CVE → template nuclei trong mirror | `cve_sync.py` (root) |
+| `cveintel/cve/nvd/` | Index NVD cục bộ: chỉ CVE của các sản phẩm trong `tech2cpe.json` (khoảng 25 MB) | `cve_sync.py` (root) |
 | `cveintel/nuclei-templates/` | Mirror `projectdiscovery/nuclei-templates`, ghim theo tag | Operator, cập nhật tay |
 | `cveintel/TEMPLATES_TAG` | Tag mirror đang dùng | Operator |
 
@@ -251,7 +252,7 @@ docker compose up -d artex
 docker compose exec artex python3 /app/skills/cve-verify/scripts/cve_sync.py
 ```
 
-Dòng cuối in ra số CVE trong KEV, số dòng EPSS và số CVE có template. **Kiểm tra quyền**: agent đọc được nhưng không ghi được (lệnh `touch` phải báo `Permission denied`):
+Dòng cuối in ra số CVE trong KEV, số dòng EPSS, trạng thái index NVD và số CVE có template. Lần đầu, `cve_sync.py` tải toàn bộ feed NVD theo năm (khoảng 250 MB) để dựng index NVD cục bộ; mất 2–3 phút, RAM tối đa khoảng 200 MB. Các lần sau chỉ tải feed `-modified` (khoảng 4 MB, vài giây); index được dựng lại toàn bộ khi đã cũ hơn 7 ngày hoặc khi `tech2cpe.json` thay đổi. **Kiểm tra quyền**: agent đọc được nhưng không ghi được (lệnh `touch` phải báo `Permission denied`):
 
 ```bash
 docker compose exec artex artex-exec sh -c 'head -c 80 /app/cveintel/cve/kev.json; echo; touch /app/cveintel/cve/x'
@@ -263,11 +264,23 @@ docker compose exec artex artex-exec sh -c 'head -c 80 /app/cveintel/cve/kev.jso
 (crontab -l 2>/dev/null; echo "15 3 * * * cd $(pwd) && docker compose exec -T artex python3 /app/skills/cve-verify/scripts/cve_sync.py >> $(pwd)/cveintel/cve-sync.log 2>&1") | crontab -
 ```
 
+**Máy chủ không ra được Internet (chế độ offline).** `cve_lookup.py` tra index NVD cục bộ trước, chỉ gọi NVD API cho sản phẩm không có trong index. Khi có index, agent không cần ra Internet. Cách nạp dữ liệu từ một máy khác:
+
+```bash
+# 1. Trên máy có Internet (cần Python 3, không cần ARTEX):
+python3 skills/cve-verify/scripts/cve_sync.py --fetch-only ./cve-import
+# 2. Chép thư mục cve-import sang máy chủ, đặt vào cveintel/cve/import
+# 3. Trên máy chủ:
+docker compose exec artex python3 /app/skills/cve-verify/scripts/cve_sync.py --import /app/cveintel/cve/import
+```
+
+Lần đầu (`--fetch-only`) tải KEV, EPSS và mọi feed NVD theo năm (khoảng 250 MB). Lần cập nhật sau chỉ cần `--fetch-only ./cve-import --nvd-modified-only` (khoảng 20 MB) nếu cách lần trước không quá 8 ngày; nếu lâu hơn thì tải lại đầy đủ. Mirror template cũng chép sang theo cách này. Khi index cũ hơn 8 ngày, `cve_lookup.py` in cảnh báo để agent biết CVE mới có thể bị thiếu. Đặt cron chạy `cve_sync.py` trên máy chủ offline là vô ích, vì nó không tải được gì.
+
 **Cập nhật mirror template** (làm tay, sau khi xem changelog của tag mới): `git -C cveintel/nuclei-templates fetch --depth 1 origin tag <TAG>`, `git -C cveintel/nuclei-templates checkout <TAG>`, ghi tag vào `cveintel/TEMPLATES_TAG`, chạy lại `chmod` và `cve_sync.py`.
 
 **Tuỳ chọn:**
-- `NVD_API_KEY`: API key miễn phí của NVD giúp tra nhanh hơn (0,7 giây thay vì 6 giây mỗi request). Kiểm tra xem biến này có tới được Bash của agent không trước khi dựa vào nó.
-- `CVEINTEL_PROXY`: nếu máy chủ chỉ ra Internet qua proxy công ty. Request tới NVD/KEV/EPSS **không** đi qua proxy ghi traffic, để không lẫn vào bằng chứng.
+- `NVD_API_KEY`: API key miễn phí của NVD, chỉ có tác dụng với sản phẩm không có trong index cục bộ (0,7 giây thay vì 6 giây mỗi request). Kiểm tra xem biến này có tới được Bash của agent không trước khi dựa vào nó.
+- `CVEINTEL_PROXY`: nếu máy chủ chỉ ra Internet qua proxy công ty. Request tới NVD/KEV/EPSS **không** đi qua proxy ghi traffic, để không lẫn vào bằng chứng. Có thể dùng cả cho `--fetch-only`.
 - `INTERACTSH_SERVER`: chỉ khi muốn chạy template cần callback OAST, và phải là server của mình.
 
 **Gán skill:** vào **System → Skill**, bật `cve-verify` cho Worker (và Pentest nếu dùng). Tạo task với goal kiểu: *"Use the cve-verify skill on every in-scope HTTP service: fingerprint, list CVE candidates, verify each candidate with the safe verification ladder, and record a verdict (confirmed / not_affected / inconclusive / needs_approval) for each one."*

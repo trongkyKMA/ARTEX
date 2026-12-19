@@ -26,7 +26,7 @@ Checklist triển khai bản fork `trongkyKMA/ARTEX` lên một VPS Linux, chạ
 | Hạng mục | Yêu cầu |
 |---|---|
 | VPS | Ubuntu 22.04/24.04 LTS, x86_64 (arm64 cũng được). **≥ 4 vCPU, 8 GB RAM, 40 GB SSD** (tối thiểu 2 vCPU / 4 GB nếu không build trên VPS) |
-| Mạng ra | VPS phải tới được **target trong phạm vi** và **API LLM** (DeepSeek/GLM/…). Nếu dùng skill `cve-verify`: thêm `services.nvd.nist.gov`, `www.cisa.gov` (dự phòng: `raw.githubusercontent.com`, bản mirror KEV chính thức của CISA), `epss.cyentia.com` (443), và `github.com` lúc mirror template |
+| Mạng ra | VPS phải tới được **target trong phạm vi** và **API LLM** (DeepSeek/GLM/…). Nếu dùng skill `cve-verify`: thêm `nvd.nist.gov` (feed), `services.nvd.nist.gov` (API), `www.cisa.gov` (dự phòng: `raw.githubusercontent.com`, bản mirror KEV chính thức của CISA), `epss.cyentia.com` (443), và `github.com` lúc mirror template |
 | SOC / WAF | Báo trước IP public của VPS để whitelist. ARTEX không gắn dấu hiệu riêng vào request, nên phía target chỉ nhận ra qua IP nguồn |
 | Quyền repo | Tài khoản GitHub là collaborator của repo private `trongkyKMA/ARTEX` |
 | LLM | API key của nhà cung cấp, nhập trên giao diện sau khi cài |
@@ -295,7 +295,7 @@ docker image prune -f                  # dọn image cũ (tuỳ chọn)
 - Tạo lại container sẽ ngắt các intent đang chạy; khi lên lại, chúng được đưa về hàng chờ và chạy lại.
 - `./keys` được giữ nên không ai bị đăng xuất.
 - Hoặc dùng `./update.sh` (chọn Docker), script tự `git pull` và build lại.
-- **Skill `cve-verify` (tuỳ chọn):** lần đầu dùng phiên bản có mount `./cveintel`, làm các bước cài đặt kho tình báo, mirror template, sync và cron ở HUONG-DAN §7.1. Backup không cần kho này: sync lại được bất cứ lúc nào.
+- **Skill `cve-verify` (tuỳ chọn):** lần đầu dùng phiên bản có mount `./cveintel`, làm các bước cài đặt kho tình báo, mirror template, sync và cron ở HUONG-DAN §7.1. Backup không cần kho này: sync lại được bất cứ lúc nào. VPS không được ra Internet thì nạp kho bằng `--fetch-only`/`--import` (HUONG-DAN §7.1, chế độ offline).
 
 ---
 
