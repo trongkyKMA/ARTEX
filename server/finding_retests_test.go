@@ -60,7 +60,7 @@ func newRetestServer(t *testing.T) (*Server, int64) {
 		return s.findingRetestTools(), agent.DeferredInfo{}, func() {}
 	}
 	agent.ToolResolve = nil
-	agent.PromptOverride = func(string) (string, bool) { return agent.RetesterDefaultPrompt, true }
+	agent.PromptOverride = func(string, agent.Lang) (string, bool) { return agent.RetesterDefaultPrompt, true }
 	t.Cleanup(func() {
 		cancel()
 		waitRetestIdle(t, s)

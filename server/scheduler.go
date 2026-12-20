@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/promptlang"
 )
 
 // Scheduler drives P3 triggers: on each tick it fires due interval triggers and
@@ -142,8 +144,9 @@ func (sc *Scheduler) fireIntervals(triggers []*db.AgentTrigger) {
 			continue
 		}
 		_ = sc.pg.TouchTriggerFire(tr.ID)
-		ctx := "\n\n【本次为定时触发】" + now.Format(" 2006-01-02 15:04:05 MST")
-		sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("Scheduled trigger · %s", now.Format("15:04")), tr.IntervalMessage+ctx, 0, false, "", "")
+		lang := agent.LangOf(tr.AgentKey)
+		ctx := lang.T("\n\n【本次为定时触发】", "\n\n[This run was triggered by a schedule]") + now.Format(" 2006-01-02 15:04:05 MST")
+		sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("Scheduled trigger · %s", now.Format("15:04")), localTriggerMessage(lang, tr.IntervalMessage)+ctx, 0, false, "", "")
 	}
 }
 
@@ -172,10 +175,12 @@ func (sc *Scheduler) fireFindings(triggers []*db.AgentTrigger) {
 		if len(want) == 0 {
 			continue
 		}
-		msgCtx := fmt.Sprintf("\n\n【本次由任务发现 finding 触发】\n发现: [%s/%s] %s",
-			e.VulnClass, e.Severity, e.Summary)
+		msgCtx := func(l agent.Lang) string {
+			return fmt.Sprintf(l.T("\n\n【本次由任务发现 finding 触发】\n发现: [%s/%s] %s", "\n\n[This run was triggered by a task finding]\nFinding: [%s/%s] %s"),
+				e.VulnClass, e.Severity, e.Summary)
+		}
 		for _, tr := range want {
-			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("Finding trigger · task#%d", e.TaskID), tr.FindingMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
+			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("Finding trigger · task#%d", e.TaskID), localTriggerMessage(agent.LangOf(tr.AgentKey), tr.FindingMessage)+msgCtx(agent.LangOf(tr.AgentKey)), e.TaskID, true, e.TaskDesc, e.TaskGoal)
 		}
 	}
 	_ = sc.pg.SetSchedState(schedKeyLastFinding, strconv.FormatInt(maxID, 10))
@@ -206,9 +211,11 @@ func (sc *Scheduler) fireGoals(triggers []*db.AgentTrigger) {
 		if len(want) == 0 {
 			continue
 		}
-		msgCtx := fmt.Sprintf("\n\n【本次由任务完成目标触发】\n达成目标: %s", e.Summary)
+		msgCtx := func(l agent.Lang) string {
+			return fmt.Sprintf(l.T("\n\n【本次由任务完成目标触发】\n达成目标: %s", "\n\n[This run was triggered by a task goal being met]\nGoal met: %s"), e.Summary)
+		}
 		for _, tr := range want {
-			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("Goal trigger · task#%d", e.TaskID), tr.GoalMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
+			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("Goal trigger · task#%d", e.TaskID), localTriggerMessage(agent.LangOf(tr.AgentKey), tr.GoalMessage)+msgCtx(agent.LangOf(tr.AgentKey)), e.TaskID, true, e.TaskDesc, e.TaskGoal)
 		}
 	}
 	if changed {
@@ -239,9 +246,11 @@ func (sc *Scheduler) fireTaskTimeouts(triggers []*db.AgentTrigger) {
 		if len(want) == 0 {
 			continue
 		}
-		msgCtx := "\n\n【本次由任务超时触发】"
+		msgCtx := func(l agent.Lang) string {
+			return l.T("\n\n【本次由任务超时触发】", "\n\n[This run was triggered by a task timeout]")
+		}
 		for _, tr := range want {
-			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("Timeout trigger · task#%d", e.TaskID), tr.TaskTimeoutMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
+			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("Timeout trigger · task#%d", e.TaskID), localTriggerMessage(agent.LangOf(tr.AgentKey), tr.TaskTimeoutMessage)+msgCtx(agent.LangOf(tr.AgentKey)), e.TaskID, true, e.TaskDesc, e.TaskGoal)
 		}
 	}
 	_ = sc.pg.SetSchedState(schedKeyLastTimeout, strconv.FormatInt(maxID, 10))
@@ -270,9 +279,11 @@ func (sc *Scheduler) fireTaskCreates(triggers []*db.AgentTrigger) {
 		if len(want) == 0 {
 			continue
 		}
-		msgCtx := "\n\n【本次由任务创建触发】"
+		msgCtx := func(l agent.Lang) string {
+			return l.T("\n\n【本次由任务创建触发】", "\n\n[This run was triggered by task creation]")
+		}
 		for _, tr := range want {
-			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("Task-created trigger · task#%d", e.TaskID), tr.TaskCreateMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
+			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("Task-created trigger · task#%d", e.TaskID), localTriggerMessage(agent.LangOf(tr.AgentKey), tr.TaskCreateMessage)+msgCtx(agent.LangOf(tr.AgentKey)), e.TaskID, true, e.TaskDesc, e.TaskGoal)
 		}
 	}
 	_ = sc.pg.SetSchedState(schedKeyLastTaskCreate, strconv.FormatInt(maxID, 10))
@@ -311,13 +322,15 @@ func (sc *Scheduler) fireToolCalls(triggers []*db.AgentTrigger) {
 		if e.ToolIsErr {
 			errTag = "[error] "
 		}
-		msgCtx := fmt.Sprintf("\n\n【本次由工具调用触发】\n工具: %s\n入参: %s\n返回: %s%s",
-			e.Tool, trunc(e.ToolInput, 1500), errTag, trunc(e.ToolOutput, 1500))
+		msgCtx := func(l agent.Lang) string {
+			return fmt.Sprintf(l.T("\n\n【本次由工具调用触发】\n工具: %s\n入参: %s\n返回: %s%s", "\n\n[This run was triggered by a tool call]\nTool: %s\nInput: %s\nReturn: %s%s"),
+				e.Tool, trunc(e.ToolInput, 1500), errTag, trunc(e.ToolOutput, 1500))
+		}
 		for _, tr := range want {
 			if !containsFold(tr.ToolNames, e.Tool) {
 				continue
 			}
-			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("Tool trigger · %s · task#%d", e.Tool, e.TaskID), tr.ToolCallMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
+			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("Tool trigger · %s · task#%d", e.Tool, e.TaskID), localTriggerMessage(agent.LangOf(tr.AgentKey), tr.ToolCallMessage)+msgCtx(agent.LangOf(tr.AgentKey)), e.TaskID, true, e.TaskDesc, e.TaskGoal)
 		}
 	}
 	_ = sc.pg.SetSchedState(schedKeyLastToolCall, strconv.FormatInt(maxID, 10))
@@ -371,4 +384,17 @@ func (sc *Scheduler) saveFiredGoalSet(set map[int64]bool) {
 	if err := sc.pg.SetSchedState(schedKeyFiredGoals, string(b)); err != nil {
 		log.Printf("[scheduler] save fired goals failed: %v", err)
 	}
+}
+
+// localTriggerMessage returns a trigger's stored message in the agent's language:
+// a message that is still a built-in zh default (registered with promptlang.Dual,
+// e.g. the reporter's finding trigger) is swapped for its English text on en
+// agents; a message the user wrote is used as written.
+func localTriggerMessage(lang agent.Lang, msg string) string {
+	if lang == agent.LangEN {
+		if en, ok := promptlang.English(msg); ok {
+			return en
+		}
+	}
+	return msg
 }

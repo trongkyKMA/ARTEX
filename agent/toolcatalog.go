@@ -31,8 +31,9 @@ type ToolSeed struct {
 // Grep/Bash）：它们每个 agent 都固定拥有、没有「绑定到谁」的取舍，且说明大多在 Prompt()
 // 里（本表只覆盖 Description()，会造成半覆盖误导）。不 seed → 无 DB 行 → ToolResolve
 // 原样放行、不覆盖，行为与从前一致。只有 artex 自己的领域工具入表可管。
-func builtinToolsByAgent() map[string][]actool.CoreTool {
+func builtinToolsByAgent(lang Lang) map[string][]actool.CoreTool {
 	ts := NewToolSet(nil, "")
+	ts.lang = lang
 	return map[string][]actool.CoreTool{
 		"mainagent": ts.MainAgentTools(),
 		"planner":   ts.PlannerTools(),
@@ -60,8 +61,13 @@ var defaultUnbound = map[string]bool{"goal_met": true}
 
 // BuiltinToolSeeds 把各 agent 的内置工具集去重合并成 seed 列表：同名工具（如 list_assets
 // 多个 agent 都有）合成一条，Agents 取并集；defaultUnbound 里的工具则强制绑定为空。
-func BuiltinToolSeeds() []ToolSeed {
-	byAgent := builtinToolsByAgent()
+func BuiltinToolSeeds() []ToolSeed { return BuiltinToolSeedsLang(LangZH) }
+
+// BuiltinToolSeedsLang is BuiltinToolSeeds with descriptions/schemas in lang. The
+// keys, bindings and order are the same for every language; only the prose differs.
+// The server stores the en text in tools.description_en/schema_en.
+func BuiltinToolSeedsLang(lang Lang) []ToolSeed {
+	byAgent := builtinToolsByAgent(lang)
 	order := []string{"mainagent", "goals", "planner", "worker", "auto", "pentest"}
 
 	type acc struct {

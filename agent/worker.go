@@ -254,25 +254,32 @@ const workerDefaultTmpl = `你是一个网络安全平台授权渗透测试系�
 // Gated on recording, NOT on the egress proxy: a global proxy with capture off
 // routes traffic but records nothing, so the tools would not be there. Not stored,
 // not editable.
-func workerTrafficBlock(recording bool) string {
+func workerTrafficBlock(lang Lang, recording bool) string {
 	if !recording {
 		return ""
 	}
-	return "\n\n**流量工具**：\n- traffic_search / traffic_get / traffic_blob：回看响应、找已访问过的资源，**先查流量、不要重复 curl 同一 URL**。traffic_search **必须指定 host**、默认只回 3 条极轻量索引(id/method/url/status/resp_len，无响应内容)，需要更多显式调大 limit；可用 body_contains 在请求/响应正文里做全文搜索(至少 3 字符，支持子串和中文，如找密码/密钥/报错/内网地址)；要看某条原文用 traffic_get(id)，其中超大正文显示为 @blob sha256:<hash>，用 traffic_blob(hash) 分段取全文。"
+	return lang.T("\n\n**流量工具**：\n- traffic_search / traffic_get / traffic_blob：回看响应、找已访问过的资源，**先查流量、不要重复 curl 同一 URL**。traffic_search **必须指定 host**、默认只回 3 条极轻量索引(id/method/url/status/resp_len，无响应内容)，需要更多显式调大 limit；可用 body_contains 在请求/响应正文里做全文搜索(至少 3 字符，支持子串和中文，如找密码/密钥/报错/内网地址)；要看某条原文用 traffic_get(id)，其中超大正文显示为 @blob sha256:<hash>，用 traffic_blob(hash) 分段取全文。", `
+
+**Traffic tools**:
+- traffic_search / traffic_get / traffic_blob: look back at responses and find resources already visited. **Check the traffic first; do not curl the same URL again**. traffic_search **must specify host** and by default returns only 3 very light index rows (id/method/url/status/resp_len, no response content); raise limit explicitly if you need more. body_contains does a full-text search in request/response bodies (at least 3 characters, substrings and non-ASCII text supported, e.g. to find passwords/keys/errors/internal addresses). To read one record in full use traffic_get(id); an oversized body shows as @blob sha256:<hash>; fetch the full text in segments with traffic_blob(hash).`)
 }
 
 // artifactSpec is 段 [C]: the code-owned, non-editable tail appended to every
 // pentest agent's prompt — intermediate artifacts must land in the shared work
 // dir, never /tmp. Guaranteed present regardless of how the DB body is edited.
-func artifactSpec(dir string) string {
-	return "\n\n**中间产物输出规约**：脚本、payload、抓到的响应体、临时数据等一切中间产物，**一律写到本任务工作目录 " + dir + "**（相对路径即写在这里，也可用该绝对路径）——**不要写 /tmp、不要用其它绝对路径**。"
+func artifactSpec(lang Lang, dir string) string {
+	return lang.T("\n\n**中间产物输出规约**：脚本、payload、抓到的响应体、临时数据等一切中间产物，**一律写到本任务工作目录 ", `
+
+**Intermediate artifact rule**: scripts, payloads, captured response bodies, temporary data and every other intermediate artifact **must be written to this task's working directory `) + dir + lang.T("**（相对路径即写在这里，也可用该绝对路径）——**不要写 /tmp、不要用其它绝对路径**。", "** (relative paths land here; you may also use this absolute path). **Do not write to /tmp and do not use any other absolute path**.")
 }
 
 // workerArtifactSpec is the worker's 段 [C]: its per-intent run dir is pre-created
 // by the engine (ensureRunDir), so it just writes relative paths there — no manual
 // mkdir, no cross-worker name collisions.
-func workerArtifactSpec(runDir string) string {
-	return "\n\n**中间产物输出规约**：脚本、payload、抓到的响应体、临时数据等一切中间产物，**一律写到本次意图的专属工作目录 " + runDir + "**（已自动建好，直接用相对路径写在这里即可，无需再手动建目录）——**不要写 /tmp、不要用其它绝对路径**。"
+func workerArtifactSpec(lang Lang, runDir string) string {
+	return lang.T("\n\n**中间产物输出规约**：脚本、payload、抓到的响应体、临时数据等一切中间产物，**一律写到本次意图的专属工作目录 ", `
+
+**Intermediate artifact rule**: scripts, payloads, captured response bodies, temporary data and every other intermediate artifact **must be written to this intent's own working directory `) + runDir + lang.T("**（已自动建好，直接用相对路径写在这里即可，无需再手动建目录）——**不要写 /tmp、不要用其它绝对路径**。", "** (already created; just write relative paths here, no need to create the directory). **Do not write to /tmp and do not use any other absolute path**.")
 }
 
 // ensureRunDir builds and creates an agent's working directory under base:
@@ -319,12 +326,12 @@ func cmdOutDir(dir string) string { return filepath.Join(dir, "cmd-output") }
 // per-intent (run dir, intent, target assets) goes into workerIntentSegment, which
 // is placed AFTER the cacheable prefix. Now is coarsened to the hour for the same
 // reason: a per-second timestamp would make every system prompt unique.
-func workerSystem(proxyAddr, caCert, dataDir string) string {
-	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowHourStr()})
+func workerSystem(lang Lang, proxyAddr, caCert, dataDir string) string {
+	body := renderSystem(lang, "worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowHourStr()})
 	// caCert is present only when the recording MITM is on, which is exactly when
 	// the traffic_* tools are registered — so it gates the traffic-tool note.
 	// Optional finding guidance is added for every role after tool resolution.
-	return body + workerTrafficBlock(caCert != "") + workerArtifactSpecStatic()
+	return body + workerTrafficBlock(lang, caCert != "") + workerArtifactSpecStatic(lang)
 }
 
 // nowHourStr is nowStr truncated to the hour (cache-stable within the hour).
@@ -332,8 +339,11 @@ func nowHourStr() string { return time.Now().Truncate(time.Hour).Format("2006-01
 
 // workerArtifactSpecStatic is the cache-stable variant of workerArtifactSpec: the
 // concrete run dir is named in the per-intent segment; the shell's CWD is that dir.
-func workerArtifactSpecStatic() string {
-	return "\n\n**中间产物输出规约**：脚本、payload、抓到的响应体、临时数据等一切中间产物，**一律写到本次意图的专属工作目录**（即 Bash 的当前工作目录，路径见下方【本次意图】段；已自动建好，直接用相对路径写即可）——**不要写 /tmp、不要用其它绝对路径**。\n后台命令(run_in_background/超时转后台)的输出文件在平台目录里，Bash 无权读取：一律用 TaskOutput{task_id} 或 Read 工具读，不要 cat/tail 它，也不要 sleep 轮询——完成时会自动通知你。"
+func workerArtifactSpecStatic(lang Lang) string {
+	return lang.T("\n\n**中间产物输出规约**：脚本、payload、抓到的响应体、临时数据等一切中间产物，**一律写到本次意图的专属工作目录**（即 Bash 的当前工作目录，路径见下方【本次意图】段；已自动建好，直接用相对路径写即可）——**不要写 /tmp、不要用其它绝对路径**。\n后台命令(run_in_background/超时转后台)的输出文件在平台目录里，Bash 无权读取：一律用 TaskOutput{task_id} 或 Read 工具读，不要 cat/tail 它，也不要 sleep 轮询——完成时会自动通知你。", `
+
+**Intermediate artifact rule**: scripts, payloads, captured response bodies, temporary data and every other intermediate artifact **must be written to this intent's own working directory** (it is Bash's current working directory; the path is in the [This intent] segment below; it is already created, just write relative paths). **Do not write to /tmp and do not use any other absolute path**.
+The output files of background commands (run_in_background / moved to background on timeout) are in a platform directory that Bash cannot read: always read them with TaskOutput{task_id} or the Read tool; do not cat/tail them and do not poll with sleep. You are notified automatically when they finish.`)
 }
 
 // renderIntentTask formats the claimed intent for the worker's launch USER message:
@@ -356,8 +366,12 @@ func intentAssetIDs(intent *db.Node) []int64 {
 	return p.AssetIDs
 }
 
-func renderIntentTask(intent *db.Node) string {
-	return fmt.Sprintf("\n\n【你领到的意图（本次唯一任务：只做这一条、只产生事实、做完即停）】：\n%s\n意图 id: %d（写回 record_fact / report_finding 时传它）", string(intent.Payload), intent.ID)
+func renderIntentTask(lang Lang, intent *db.Node) string {
+	return fmt.Sprintf(lang.T("\n\n【你领到的意图（本次唯一任务：只做这一条、只产生事实、做完即停）】：\n%s\n意图 id: %d（写回 record_fact / report_finding 时传它）", `
+
+[The intent you took (your only job this run: do only this one, produce only facts, stop when done)]:
+%s
+intent id: %d (pass it when writing back with record_fact / report_finding)`), string(intent.Payload), intent.ID)
 }
 
 // renderWorkerGraphOverview folds the global situational snapshot into the worker's
@@ -365,7 +379,7 @@ func renderIntentTask(intent *db.Node) string {
 // must NOT widen the worker's job — it still does only its assigned intent. Its sole
 // purpose is letting the worker read context (existing facts/assets/hints)
 // so it avoids redundant work and doesn't re-derive what others already found.
-func renderWorkerGraphOverview(data map[string]any) string {
+func renderWorkerGraphOverview(lang Lang, data map[string]any) string {
 	// coverage 是给规划者判断「哪类测得少 / 要不要扩范围」的信号，与 worker「只做领到的
 	// 那条意图、别追未覆盖的点」的职责边界相悖 → 从 worker 视图里剔除。data 是本次 worker
 	// 专属的新 map，删键不影响 planner。
@@ -374,9 +388,14 @@ func renderWorkerGraphOverview(data map[string]any) string {
 	if err != nil {
 		return "" // fall back silently: the worker just won't have the global context
 	}
-	return "\n\n【全局探索态势（只读，帮你把自己这条意图放进大局看）】：\n" +
-		"下面是整个任务当前的探索概况。用途有两个：一是知道别人已发现什么，别重复；二是让你探自己这条意图时，能联想到它和全局的关系。\n" +
-		"**发散是好事**：探本意图时尽管深想、多联想。唯一的界线是——别真的动手去执行别的意图（那是别的 worker 的事，由规划者调度）。但凡你联想到有价值的线索（跨资产的联动、疑似另一条利用链的入口、全局层面的可疑点），**务必写进 fact 交规划者**——这是你重要的产出，不是可有可无。宁可多报一条让规划者判断，也别自己咽下去。\n" +
+	return lang.T("\n\n【全局探索态势（只读，帮你把自己这条意图放进大局看）】：\n", `
+
+[Global exploration situation (read-only, to help you see your intent in the big picture)]:
+`) +
+		lang.T("下面是整个任务当前的探索概况。用途有两个：一是知道别人已发现什么，别重复；二是让你探自己这条意图时，能联想到它和全局的关系。\n", `Below is the current exploration overview of the whole task. It has two uses: to know what others have already found so you do not repeat it, and to let you connect your own intent with the whole while you explore it.
+`) +
+		lang.T("**发散是好事**：探本意图时尽管深想、多联想。唯一的界线是——别真的动手去执行别的意图（那是别的 worker 的事，由规划者调度）。但凡你联想到有价值的线索（跨资产的联动、疑似另一条利用链的入口、全局层面的可疑点），**务必写进 fact 交规划者**——这是你重要的产出，不是可有可无。宁可多报一条让规划者判断，也别自己咽下去。\n", `**Thinking broadly is good**: think deep and make connections while exploring this intent. The only line is: do not actually go and execute other intents (that is other workers' job, scheduled by the planner). Whenever you connect to a valuable lead (cross-asset interplay, the entry of what looks like another exploit chain, a suspicious point at the global level), **you must write it into a fact for the planner**. This is an important output of yours, not an optional one. Better to report one more for the planner to judge than to keep it to yourself.
+`) +
 		string(b)
 }
 
@@ -402,7 +421,11 @@ func (w *Worker) ExecuteWithMessage(ctx context.Context, name string, taskID int
 }
 
 func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, intent *db.Node, hooks harness.HookRunner, emit func(db.Activity), enr EnrichTrigger, notifyFinding func(int64, string), requestID, message string) (harness.TerminalReason, WriteCounts, error) {
+	// The run's prompt language is fixed at start; a UI switch applies to the next run.
+	lang := LangOf("worker")
+	ctx = WithLang(ctx, lang)
 	tsx := NewToolSet(ts, name)
+	tsx.SetLang(lang)
 	tsx.SetFindingRecorder(w.findingRecorder)
 	tsx.SetTaskID(taskID)
 	coverageEnabled := as == nil || as.CoverageEnabled(taskID)
@@ -433,21 +456,25 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// The run-wide intent is not the current tool action. Do not forward it or
 	// inherit a parent run's background into the action reviewer.
 	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
-	overview := renderWorkerGraphOverview(tsx.graphOverviewData())
-	sysBody := workerSystem(w.proxyAddr, w.proxyCACert, w.workDir)
+	overview := renderWorkerGraphOverview(lang, tsx.graphOverviewData())
+	sysBody := workerSystem(lang, w.proxyAddr, w.proxyCACert, w.workDir)
 	if w.wantConstraints() {
-		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,worker 执行时严格遵守(任务级,任务内稳定)
+		sysBody += constraintBlock(lang, ts) // 操作约束(若有)注入系统提示,worker 执行时严格遵守(任务级,任务内稳定)
 	}
 	// Per-intent segment: intent + anchored assets + run dir + start instruction. It
 	// stays in the SYSTEM prompt (never compacted away, survives resume) but is the
 	// LAST segment, after the cacheable static prefix — so the large static body is
 	// shared by every worker while the intent is still a run-wide invariant.
-	intentSeg := "【本次意图】" + renderIntentTask(intent) + "\n本次意图的专属工作目录：" + runDir
+	intentSeg := lang.T("【本次意图】", "[This intent]") + renderIntentTask(lang, intent) + lang.T("\n本次意图的专属工作目录：", `
+This intent's own working directory: `) + runDir
 	if as != nil {
 		if ids := intentAssetIDs(intent); len(ids) > 0 {
 			if assets, err := as.GetByIDs(ids); err == nil && len(assets) > 0 {
 				if b, err := json.Marshal(assets); err == nil {
-					intentSeg += "\n\n本意图 asset_ids 对应的目标资产：\n" + string(b)
+					intentSeg += lang.T("\n\n本意图 asset_ids 对应的目标资产：\n", `
+
+Target assets for this intent's asset_ids:
+`) + string(b)
 				}
 				// 意图明确针对的这些资产 → 自动纳入任务测试范围（与 insertAssets 同一套
 				// 保守粒度）。upsertTaskScope 的 ON CONFLICT DO NOTHING + uq_task_scope
@@ -461,7 +488,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			}
 		}
 	}
-	intentSeg += "\n\n开始执行上面这条意图：只做它、只产生事实、assets、finding、做完即停。若本意图方向已走到尽头（手段穷尽、无新线索），用 record_fact 写下结论后直接结束，不要为凑结果继续试探。"
+	intentSeg += lang.T("\n\n开始执行上面这条意图：只做它、只产生事实、assets、finding、做完即停。若本意图方向已走到尽头（手段穷尽、无新线索），用 record_fact 写下结论后直接结束，不要为凑结果继续试探。", `
+
+Start executing the intent above: do only it, produce only facts, assets and findings, and stop when done. If this intent's direction has reached its end (techniques exhausted, no new leads), write the conclusion with record_fact and finish; do not keep probing just to produce a result.`)
 	system, boundary := deferredSystem(sysBody, def)
 	// boundary 0 = "no deferred block": make the static body the cached prefix explicitly.
 	if boundary == 0 {
@@ -471,9 +500,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// 任务级 deadline(经 ctx 注入)夹逼本 run 的墙钟预算 + 决定收尾词(见 taskclock.go)。
 	tc := taskClockFrom(ctx)
 	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, w.runTimeout)
-	settle := wrapupSettlement("worker", []string{"Bash"})
+	settle := wrapupSettlement(lang, "worker", []string{"Bash"})
 	if tc.DeadlineUnix > 0 {
-		settle = wrapupSettlementForTask("worker", []string{"Bash"}, clamped)
+		settle = wrapupSettlementForTask(lang, "worker", []string{"Bash"}, clamped)
 	}
 	opts := agentcore.Options{
 		Provider:        w.prov,
@@ -536,7 +565,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// overview 罕见地 marshal 失败为空时，回退一句启动词，避免首轮出现空 user 消息。
 	input := overview
 	if strings.TrimSpace(input) == "" {
-		input = "开始执行 system 里领到的意图：只做它、只产生事实、assets、finding、做完即停。"
+		input = lang.T("开始执行 system 里领到的意图：只做它、只产生事实、assets、finding、做完即停。", "Start executing the intent you took in the system prompt: do only it, produce only facts, assets and findings, and stop when done.")
 	}
 
 	// 实验功能:开启后由 noa 接管上下文压缩(归档集中在 <workDir>/noa/<SessionID> 下,持久)。
@@ -556,20 +585,28 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		alreadyRecorded = requestID != "" && hasWorkerChatMessage(s.Messages(), requestID)
 		if len(s.Messages()) > 0 && message == "" {
 			seedUnlockFromHistory(s.Messages(), def.UnlockSkill)
-			input = "继续执行。"
+			input = lang.T("继续执行。", "Continue.")
 		} else if len(s.Messages()) > 0 {
 			seedUnlockFromHistory(s.Messages(), def.UnlockSkill)
 		}
 	}
 	if message != "" {
 		if alreadyRecorded {
-			input = "继续执行上一次人工对话输入的新意图。不要重复已经完成的动作。"
+			input = lang.T("继续执行上一次人工对话输入的新意图。不要重复已经完成的动作。", "Continue the new intent from the last human chat input. Do not repeat actions that are already done.")
 		} else if len(s.Messages()) > 0 {
-			input = workerChatMarker(requestID) + "\n【人工对话输入的新意图】\n" + message +
-				"\n\n请立即按这条人工输入执行，完成后再根据上下文决定原任务是否需要继续。"
+			input = workerChatMarker(requestID) + lang.T("\n【人工对话输入的新意图】\n", `
+[New intent from human chat input]
+`) + message +
+				lang.T("\n\n请立即按这条人工输入执行，完成后再根据上下文决定原任务是否需要继续。", `
+
+Execute this human input right away; when it is done, decide from the context whether the original task needs to continue.`)
 		} else {
-			input += "\n\n" + workerChatMarker(requestID) + "\n【人工对话输入的新意图】\n" + message +
-				"\n\n请优先执行这条人工输入。"
+			input += "\n\n" + workerChatMarker(requestID) + lang.T("\n【人工对话输入的新意图】\n", `
+[New intent from human chat input]
+`) + message +
+				lang.T("\n\n请优先执行这条人工输入。", `
+
+Execute this human input first.`)
 		}
 	}
 

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -169,10 +170,14 @@ func (s *Server) decideCVEApproval(w http.ResponseWriter, r *http.Request) {
 
 	step := clipRunes(fact.Text, 400)
 	tag := approvalTag(factID)
+	// The constraint and intent text are read by the planner and the worker, so
+	// they are written in the planner's language. The tag stays language-neutral:
+	// approvalDecision matches on it.
+	lang := agent.LangOf("planner")
 	if decision == "reject" {
-		text := fmt.Sprintf("%s 人工拒绝：不得执行 %s 的 needs_approval 步骤（%s）或其任何变体。", tag, fact.CVE, step)
+		text := fmt.Sprintf(lang.T("%s 人工拒绝：不得执行 %s 的 needs_approval 步骤（%s）或其任何变体。", "%s Rejected by a human: do not execute the needs_approval step of %s (%s) or any variant of it."), tag, fact.CVE, step)
 		if note != "" {
-			text += " 操作员备注：" + note
+			text += lang.T(" 操作员备注：", " Operator note: ") + note
 		}
 		cid, err := t.Store.AddConstraint("deny", text, "human")
 		if err != nil {
@@ -199,12 +204,12 @@ func (s *Server) decideCVEApproval(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	text := fmt.Sprintf("%s 人工批准：可执行 %s 的 needs_approval 步骤——%s。", tag, fact.CVE, step)
+	text := fmt.Sprintf(lang.T("%s 人工批准：可执行 %s 的 needs_approval 步骤——%s。", "%s Approved by a human: the needs_approval step of %s may be executed: %s."), tag, fact.CVE, step)
 	if note != "" {
 		// The operator's note is the binding limit; examples would only widen it.
-		text += " 操作员限定（必须严格遵守，超出即视为未获批准）：" + note + "。不得扩大范围、不得写文件或持久化。"
+		text += lang.T(" 操作员限定（必须严格遵守，超出即视为未获批准）：", " Operator limit (must be followed strictly; anything beyond it counts as not approved): ") + note + lang.T("。不得扩大范围、不得写文件或持久化。", ". Do not widen the scope, write files or persist anything.")
 	} else {
-		text += "仅限该步骤所需的最小影响操作（如单条 id 级只读命令），不得扩大范围、不得写文件或持久化。"
+		text += lang.T("仅限该步骤所需的最小影响操作（如单条 id 级只读命令），不得扩大范围、不得写文件或持久化。", " Only the minimum-impact operation the step needs (e.g. a single read-only id-level command); do not widen the scope, write files or persist anything.")
 	}
 	cid, err := t.Store.AddConstraint("allow", text, "human")
 	if err != nil {
@@ -213,10 +218,10 @@ func (s *Server) decideCVEApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	limit := ""
 	if note != "" {
-		limit = "操作员限定（必须严格遵守，超出即视为未获批准）：" + note + "。"
+		limit = lang.T("操作员限定（必须严格遵守，超出即视为未获批准）：", "Operator limit (must be followed strictly; anything beyond it counts as not approved): ") + note + "。"
 	}
 	payload := map[string]any{"summary": fmt.Sprintf(
-		"执行已获人工批准的 cve-verify needs_approval 步骤（%s，事实 #%d）：%s。授权依据：操作约束「%s」。%s按 cve-verify 规则只做该步骤所需的最小影响验证并保留请求/响应证据：成立则 report_finding，不成立则记录事实。",
+		lang.T("执行已获人工批准的 cve-verify needs_approval 步骤（%s，事实 #%d）：%s。授权依据：操作约束「%s」。%s按 cve-verify 规则只做该步骤所需的最小影响验证并保留请求/响应证据：成立则 report_finding，不成立则记录事实。", "Execute the human-approved cve-verify needs_approval step (%s, fact #%d): %s. Authorization: operation constraint \"%s\". %sFollowing the cve-verify rules, do only the minimum-impact verification this step needs and keep the request/response evidence: report_finding if it holds, otherwise record a fact."),
 		fact.CVE, factID, step, tag, limit)}
 	if len(fact.Anchors) > 0 {
 		payload["asset_ids"] = fact.Anchors

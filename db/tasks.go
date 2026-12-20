@@ -156,6 +156,9 @@ type TaskCreateOptions struct {
 	CoverageEnabled *bool
 	// InterceptRules 是任务级资产拦截规则,创建时随任务在同一事务内写入 task_intercept_rules。
 	InterceptRules []TaskInterceptRuleInput
+	// OriginLang is the language of the origin fact's summary, which agents read in
+	// the graph overview: "en" writes it in English, anything else in Chinese.
+	OriginLang string
 }
 
 // CreateTaskWithOptions creates an exploration, task, direct source relations,
@@ -184,7 +187,7 @@ func (d *DB) CreateTaskWithOptions(description, goal string, opts TaskCreateOpti
 	// is global and shared, not isolated per task). Being a fact (not a special 'begin' kind) lets every
 	// intent uniformly connect to a fact node, including the first ones.
 	originPayload, _ := json.Marshal(map[string]any{
-		"summary":     "任务起点：" + description + "；目标：" + goal,
+		"summary":     originSummary(opts.OriginLang, description, goal),
 		"description": description,
 		"goal":        goal,
 	})
@@ -651,4 +654,12 @@ DELETE FROM assets a USING deletable d WHERE a.id=d.id`, id, expID)
 		return result, err
 	}
 	return result, tx.Commit()
+}
+
+// originSummary is the origin fact's summary line in the planner's language.
+func originSummary(lang, description, goal string) string {
+	if lang == "en" {
+		return "Task origin: " + description + "; goal: " + goal
+	}
+	return "任务起点：" + description + "；目标：" + goal
 }

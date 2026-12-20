@@ -664,10 +664,14 @@ CREATE TRIGGER trg_task_asset_links_upd BEFORE UPDATE ON task_asset_links
 
 -- Keep provenance rows synchronized when existing asset upsert paths append or
 -- remove task ids. Detailed callers overwrite the generic source after upsert.
+-- The summary is read by agents (asset listings), so it is written in the planner's
+-- prompt language (agents.prompt_lang, see the prompt-language section below).
 CREATE OR REPLACE FUNCTION sync_task_asset_links() RETURNS trigger AS $$
 BEGIN
     INSERT INTO task_asset_links(task_id, asset_id, source, source_summary)
-    SELECT task.id, NEW.id, 'system', '任务执行期间自动关联'
+    SELECT task.id, NEW.id, 'system',
+           CASE WHEN EXISTS (SELECT 1 FROM agents WHERE key='planner' AND prompt_lang='en')
+                THEN 'Linked automatically while the task ran' ELSE '任务执行期间自动关联' END
     FROM unnest(NEW.task_ids) AS requested(task_id)
     JOIN tasks task ON task.id=requested.task_id AND task.deleted_at IS NULL
     ON CONFLICT (task_id, asset_id) DO NOTHING;
@@ -815,6 +819,17 @@ CREATE TABLE IF NOT EXISTS agent_prompts (
 DO $$ BEGIN
     ALTER TABLE agents ADD CONSTRAINT fk_agents_curprompt
         FOREIGN KEY (current_prompt_id) REFERENCES agent_prompts(id) ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- 提示词语言(zh 原版 / en 英文版):两种语言各有一条版本历史,切换只改 prompt_lang,不删任何一方。
+ALTER TABLE agent_prompts ADD COLUMN IF NOT EXISTS lang TEXT NOT NULL DEFAULT 'zh';
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS prompt_lang TEXT NOT NULL DEFAULT 'zh';
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS current_prompt_en_id BIGINT;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS wrapup_prompt_en TEXT NOT NULL DEFAULT '';
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS task_timeout_wrapup_prompt_en TEXT NOT NULL DEFAULT '';
+DO $$ BEGIN
+    ALTER TABLE agents ADD CONSTRAINT fk_agents_curprompt_en
+        FOREIGN KEY (current_prompt_en_id) REFERENCES agent_prompts(id) ON DELETE SET NULL;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 CREATE TABLE IF NOT EXISTS agent_prompt_vars (

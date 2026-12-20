@@ -16,7 +16,7 @@ import (
 // WrapupOverride, if set, returns the stored wrap-up prompt for an agent key and
 // whether a non-empty one exists. Wired by the server to the agents table (like
 // PromptOverride for system prompts). nil / empty → the built-in default is used.
-var WrapupOverride func(agentKey string) (string, bool)
+var WrapupOverride func(agentKey string, lang Lang) (string, bool)
 
 // WrapupMaxTurnsOverride, if set, returns the admin-configured turn budget for the
 // wrap-up phase of an agent and whether a positive one exists. Wired to the agents
@@ -47,9 +47,31 @@ const mainAgentWrapUpDefault = "你的步数即将用尽,本次交互就要结�
 
 const genericWrapUpDefault = "你即将因预算耗尽被终止。请先把已完成但未落库的结果写回,再**单独用一句话纯文本**总结你做了什么、得到哪些关键结论(这句会作为本次运行的结果展示)。"
 
+// English built-in wrap-up prompts (same meaning as the zh ones above).
+var wrapupDefaultsEN = map[string]string{
+	"worker":    settleWrapUpPromptEN,
+	"planner":   plannerWrapUpDefaultEN,
+	"mainagent": mainAgentWrapUpDefaultEN,
+}
+
+const plannerWrapUpDefaultEN = "Your step budget for this planning round is almost used up. Only THIS ROUND is ending: the system will wake you again as the situation changes, so the task is not over and you do not need to wrap up the whole plan here. Land what you have already worked out so this round is not wasted, but do NOT invent intents just to close the round (zero intents this round is a perfectly normal result): (1) if you have decided on directions that should be dispatched now, submit them in ONE batched add_intent call (do not hold back ones you have already settled); (2) for any goal already proven by a finding/fact, call prove_goal to mark it met (do not miss one); (3) if you identified a serial exploit chain that must be dispatched step by step, record it with TodoWrite so the next wake can continue it. Then end the round; no summary text is needed."
+
+const mainAgentWrapUpDefaultEN = "Your step budget is almost used up and this interaction is about to end. Do not start any new exploration or operation. In **one sentence of plain text on its own**, summarize for the user the current progress, the key conclusions and the recommended next step."
+
+const genericWrapUpDefaultEN = "You are about to be stopped because your budget is used up. First write back any finished results that are not stored yet, then in **one sentence of plain text on its own** summarize what you did and the key conclusions (this sentence is shown as the result of this run)."
+
 // WrapupDefault returns the built-in default wrap-up prompt for an agent key —
 // used by the admin UI as the "restore default" value and empty-field placeholder.
-func WrapupDefault(agentKey string) string {
+func WrapupDefault(agentKey string) string { return WrapupDefaultLang(agentKey, LangZH) }
+
+// WrapupDefaultLang is WrapupDefault in a language.
+func WrapupDefaultLang(agentKey string, lang Lang) string {
+	if lang == LangEN {
+		if d, ok := wrapupDefaultsEN[agentKey]; ok {
+			return d
+		}
+		return genericWrapUpDefaultEN
+	}
 	if d, ok := wrapupDefaults[agentKey]; ok {
 		return d
 	}
@@ -67,13 +89,13 @@ func WrapupTurnsDefault(agentKey string) int {
 
 // resolveWrapup returns the effective wrap-up prompt: the DB override (if set and
 // non-empty) over the built-in default.
-func resolveWrapup(agentKey string) string {
+func resolveWrapup(lang Lang, agentKey string) string {
 	if WrapupOverride != nil {
-		if t, ok := WrapupOverride(agentKey); ok && strings.TrimSpace(t) != "" {
+		if t, ok := WrapupOverride(agentKey, lang); ok && strings.TrimSpace(t) != "" {
 			return t
 		}
 	}
-	return WrapupDefault(agentKey)
+	return WrapupDefaultLang(agentKey, lang)
 }
 
 // resolveWrapupTurns returns the effective wrap-up turn budget: a positive DB
@@ -91,9 +113,9 @@ func resolveWrapupTurns(agentKey string) int {
 // turn budget are admin-editable per agent; disabled tools are code-owned policy so
 // a user can't edit away the "stop probing" guardrail. Resolved fresh each run
 // (reads DB live), so edits apply on the next run without a restart.
-func wrapupSettlement(agentKey string, disabledTools []string) *harness.Settlement {
+func wrapupSettlement(lang Lang, agentKey string, disabledTools []string) *harness.Settlement {
 	return &harness.Settlement{
-		Prompt:        resolveWrapup(agentKey),
+		Prompt:        resolveWrapup(lang, agentKey),
 		DisabledTools: disabledTools,
 		MaxTurns:      resolveWrapupTurns(agentKey),
 	}
@@ -108,7 +130,7 @@ func wrapupSettlement(agentKey string, disabledTools []string) *harness.Settleme
 // WrapupTaskTimeoutOverride / …TurnsOverride：任务超时收尾词与轮数的 DB 覆盖
 // （wire 到 agents.task_timeout_wrapup_prompt / _max_turns，仅 worker/planner）。
 var (
-	WrapupTaskTimeoutOverride      func(agentKey string) (string, bool)
+	WrapupTaskTimeoutOverride      func(agentKey string, lang Lang) (string, bool)
 	WrapupTaskTimeoutTurnsOverride func(agentKey string) (int, bool)
 )
 
@@ -121,20 +143,37 @@ const workerTaskTimeoutDefault = "**整个任务已到达超时上限，即将�
 
 const plannerTaskTimeoutDefault = "**整个任务已到达超时上限，即将结束**（不是本轮，是整个任务终止）。请基于当前【全部】事实与发现，做最后一次目标判定：对已被证据证明达成的目标调 prove_goal 标记 met（别漏判）。**不要再生成任何新意图**（此时派意图也不会再被执行）。判定完即收束，无需输出总结文本。"
 
+var taskTimeoutWrapupDefaultsEN = map[string]string{
+	"worker":  workerTaskTimeoutDefaultEN,
+	"planner": plannerTaskTimeoutDefaultEN,
+}
+
+const workerTaskTimeoutDefaultEN = "**The whole task has reached its time limit and is about to end** (not your run's budget: the entire exploration is out of time). This is the last chance: (1) store EVERYTHING you have identified but not written back yet: new assets with insert_assets, exploration conclusions/facts with record_fact, confirmed vulnerabilities with report_finding; (2) do not start any new command or probe; (3) **finally, in one sentence of plain text on its own**, summarize your key conclusion on this intent."
+
+const plannerTaskTimeoutDefaultEN = "**The whole task has reached its time limit and is about to end** (not this round: the entire task is stopping). Based on ALL current facts and findings, make the final goal decision: call prove_goal to mark met every goal that the evidence proves achieved (do not miss one). **Do not generate any new intent** (it would not be executed anymore). Stop once the decision is made; no summary text is needed."
+
 // TaskTimeoutWrapupDefault 返回某 agent 的任务超时内置默认收尾词（供后台占位/恢复默认）。
 func TaskTimeoutWrapupDefault(agentKey string) string {
+	return TaskTimeoutWrapupDefaultLang(agentKey, LangZH)
+}
+
+// TaskTimeoutWrapupDefaultLang is TaskTimeoutWrapupDefault in a language.
+func TaskTimeoutWrapupDefaultLang(agentKey string, lang Lang) string {
+	if lang == LangEN {
+		return taskTimeoutWrapupDefaultsEN[agentKey]
+	}
 	return taskTimeoutWrapupDefaults[agentKey] // 未配置(mainagent/chat)返回空串
 }
 
 // resolveTaskTimeoutWrapup：DB 覆盖(非空) > 内置默认。空串表示该 agent 无任务超时词
 // （非 worker/planner），此时调用方应回退 per-run 词。
-func resolveTaskTimeoutWrapup(agentKey string) string {
+func resolveTaskTimeoutWrapup(lang Lang, agentKey string) string {
 	if WrapupTaskTimeoutOverride != nil {
-		if t, ok := WrapupTaskTimeoutOverride(agentKey); ok && strings.TrimSpace(t) != "" {
+		if t, ok := WrapupTaskTimeoutOverride(agentKey, lang); ok && strings.TrimSpace(t) != "" {
 			return t
 		}
 	}
-	return TaskTimeoutWrapupDefault(agentKey)
+	return TaskTimeoutWrapupDefaultLang(agentKey, lang)
 }
 
 func resolveTaskTimeoutTurns(agentKey string) int {
@@ -153,15 +192,15 @@ func resolveTaskTimeoutTurns(agentKey string) int {
 //   - clamped=false → 任务还早：两种 reason 都用 per-run 词（即退化为 wrapupSettlement）。
 //
 // 交给 harness 的 PromptByReason 在收尾时按【实际】reason 现场挑，无 build 时错配。
-func wrapupSettlementForTask(agentKey string, disabledTools []string, clamped bool) *harness.Settlement {
-	perRun := resolveWrapup(agentKey)
+func wrapupSettlementForTask(lang Lang, agentKey string, disabledTools []string, clamped bool) *harness.Settlement {
+	perRun := resolveWrapup(lang, agentKey)
 	st := &harness.Settlement{
 		Prompt:        perRun, // 兜底(也是非 clamped 时两种 reason 的取值)
 		DisabledTools: disabledTools,
 		MaxTurns:      resolveWrapupTurns(agentKey),
 	}
 	if clamped {
-		if tt := resolveTaskTimeoutWrapup(agentKey); tt != "" {
+		if tt := resolveTaskTimeoutWrapup(lang, agentKey); tt != "" {
 			st.PromptByReason = map[harness.TerminalReason]string{
 				harness.ReasonTimeout:  tt,     // 任务到点
 				harness.ReasonMaxTurns: perRun, // 步数先耗尽、任务还剩时间

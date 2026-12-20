@@ -209,7 +209,7 @@ func TestFailLoopGuardRefusesAndNotifies(t *testing.T) {
 			return actool.Errorf("connection refused"), nil
 		},
 	}))
-	g := newLoopGuard()
+	g := newLoopGuard(LangZH)
 	ctx := withLoopGuard(context.Background(), g)
 	call := func(id, input string) (string, bool) {
 		g.onToolUse(id, "probe", input)
@@ -242,7 +242,7 @@ func TestFailLoopGuardRefusesAndNotifies(t *testing.T) {
 	}
 
 	// Fresh guard: after the 3rd failure, a different next call gets the notice once.
-	g2 := newLoopGuard()
+	g2 := newLoopGuard(LangZH)
 	ctx2 := withLoopGuard(context.Background(), g2)
 	for i := 1; i <= 3; i++ {
 		id := fmt.Sprint(i)
