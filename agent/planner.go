@@ -192,6 +192,12 @@ func renderTriggers(ts *db.ExplorationStore, evs []TriggerEvent) string {
 			} else {
 				b.WriteString(fmt.Sprintf("\n- 人（主 agent）新增了 %d 条战略提示：%s —— 均已挂到探索图上，请逐一据此调整/补充探索方向。", len(ev.Hints), strings.Join(ev.Hints, "；")))
 			}
+		case "approval":
+			if ev.Summary == "approve" {
+				b.WriteString(fmt.Sprintf("\n- 人批准了一项 cve-verify needs_approval 步骤，已登记为允许类操作约束，并已直投意图 #%d 执行它：%s —— 不要再为它重复派意图。", ev.IntentID, ev.Detail))
+			} else {
+				b.WriteString(fmt.Sprintf("\n- 人拒绝了一项 cve-verify needs_approval 步骤，已登记为禁止类操作约束：%s —— 不得为它或其变体派意图。", ev.Detail))
+			}
 		case "goal_deleted":
 			b.WriteString(fmt.Sprintf("\n- 人删除了该目标：%s —— 该目标已移除，请据此重判剩余目标/方向（不必再为它派意图）。", ev.Detail))
 		case "goal_edited":

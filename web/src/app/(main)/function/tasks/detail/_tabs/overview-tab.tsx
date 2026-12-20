@@ -20,6 +20,7 @@ import {
   XIcon,
 } from "lucide-react";
 
+import { CVEApprovalsCard } from "@/components/cve-approvals-card";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -574,6 +575,8 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           )}
         </CardContent>
       </Card>
+      {/* cve-verify needs_approval 待批项：人工批准/拒绝 tier-3 步骤（决定写成下方的操作约束）。 */}
+      <CVEApprovalsCard taskId={taskId} onDecided={() => void loadConstraints()} />
       {/* 操作约束管理：allow=允许 / deny=禁止。约束会在下一轮规划时注入 planner/worker 的系统
           提示以框定探索边界（注入范围可在 系统设置 里按 planner/worker 开关）。改动不即时打断，
           下一轮规划自然读到。 */}
