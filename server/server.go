@@ -180,48 +180,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	// Wire DB-stored prompt templates into the agents (新版方案 §3.3 / §5a). With no
 	// override row, agents keep their built-in defaults — behavior is unchanged.
 	if m.pg != nil {
-		agent.PromptOverride = func(key string) (string, bool) {
-			a, err := m.pg.GetAgentByKey(key)
-			if err != nil || a == nil {
-				return "", false
-			}
-			t, err := m.pg.CurrentPrompt(a.ID)
-			if err != nil || t == "" {
-				return "", false
-			}
-			return t, true
-		}
-		// Wire DB-stored wrap-up (settlement) prompts. Empty column → built-in default.
-		agent.WrapupOverride = func(key string) (string, bool) {
-			a, err := m.pg.GetAgentByKey(key)
-			if err != nil || a == nil || a.WrapupPrompt == "" {
-				return "", false
-			}
-			return a.WrapupPrompt, true
-		}
-		// Wire DB-stored wrap-up turn budgets. 0 / missing → built-in per-agent default.
-		agent.WrapupMaxTurnsOverride = func(key string) (int, bool) {
-			a, err := m.pg.GetAgentByKey(key)
-			if err != nil || a == nil || a.WrapupMaxTurns <= 0 {
-				return 0, false
-			}
-			return a.WrapupMaxTurns, true
-		}
-		// Wire DB-stored TASK-TIMEOUT wrap-up prompt/turns (worker/planner). Empty/0 → default.
-		agent.WrapupTaskTimeoutOverride = func(key string) (string, bool) {
-			a, err := m.pg.GetAgentByKey(key)
-			if err != nil || a == nil || a.TaskTimeoutWrapupPrompt == "" {
-				return "", false
-			}
-			return a.TaskTimeoutWrapupPrompt, true
-		}
-		agent.WrapupTaskTimeoutTurnsOverride = func(key string) (int, bool) {
-			a, err := m.pg.GetAgentByKey(key)
-			if err != nil || a == nil || a.TaskTimeoutWrapupMaxTurns <= 0 {
-				return 0, false
-			}
-			return a.TaskTimeoutWrapupMaxTurns, true
-		}
+		wirePromptHooks(m.pg)                           // 各 agent 的提示词语言 / 提示词 / 收尾词覆盖(按语言)
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools) // 可见 skills/MCP + 流量/编排 host 工具装配进 agent 工具集
 		domainReg := buildDomainReg(m.Assets())
 		wireTools(m.pg, domainReg) // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
@@ -230,6 +189,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
+		seedPromptsEN(m.pg) // 英文版默认提示词播种进各自的 en 版本历史(仅空时);在 reporter/retester 建好之后
 		go s.evidenceStore().RunGC(s.ctx)
 		s.seedPythonInterpreter()     // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
 		go newScheduler(s).Run(s.ctx) // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
@@ -847,6 +807,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/agents/{key}/config", s.pgSaveAgentConfig)
 	mux.HandleFunc("PUT /api/agents/{key}/prompt", s.pgSavePrompt)
 	mux.HandleFunc("POST /api/agents/{key}/prompt/reset", s.pgResetPrompt)
+	mux.HandleFunc("PUT /api/agents/{key}/prompt-lang", s.pgSetPromptLang)
+	mux.HandleFunc("PUT /api/agents/prompt-lang", s.pgSetPromptLang)
 	mux.HandleFunc("PUT /api/agents/{key}/wrapup", s.pgSaveWrapup)
 	mux.HandleFunc("POST /api/agents/{key}/wrapup/reset", s.pgResetWrapup)
 	mux.HandleFunc("PUT /api/agents/{key}/wrapup/task-timeout", s.pgSaveTaskTimeoutWrapup)
@@ -1698,7 +1660,7 @@ func (s *Server) seed(t *Task, text string) {
 			rootID, _ = as.UpsertRootDomain(db.UpsertRootDomainReq{Domain: host, TaskID: taskID})
 		}
 		if rootID > 0 {
-			_ = as.SetTaskAssetSource(taskID, rootID, "task", "由任务描述或目标初始化", nil)
+			_ = as.SetTaskAssetSource(taskID, rootID, "task", agent.LangOf("planner").T("由任务描述或目标初始化", "Seeded from the task description or goal"), nil)
 		}
 	}
 	// anchor the seeded assets to this task's begin root as lineage/provenance
@@ -1720,7 +1682,7 @@ func (s *Server) seed(t *Task, text string) {
 // origin fact (RelDerivedFrom) so it still traces back to a fact node. Best-effort —
 // a failure just falls back to the normal planner-driven flow.
 func (s *Server) seedFirstIntent(t *Task) {
-	summary := fmt.Sprintf("完成任务目标：%s（任务：%s）", t.Goal, t.Description)
+	summary := fmt.Sprintf(agent.LangOf("planner").T("完成任务目标：%s（任务：%s）", "Complete the task goal: %s (task: %s)"), t.Goal, t.Description)
 	id, err := t.Store.AddIntent(map[string]any{"summary": summary}, 8, nil, "seed")
 	if err != nil {
 		log.Printf("[seed] task %s: failed to dispatch seed intent: %v", t.ID, err)
@@ -3920,4 +3882,71 @@ func atoiDefault(s string, d int) int {
 		return n
 	}
 	return d
+}
+
+// wirePromptHooks points the agent runtime at the DB for each agent's run language
+// and its per-language prompt and wrap-up overrides. Every hook reads live, so an
+// edit or language switch in the agent editor applies from the next run.
+func wirePromptHooks(pg *db.DB) {
+	// Each agent's prompt language (zh default / en). Read live per run so a
+	// switch in the agent editor applies from the next run without a restart.
+	agent.AgentLang = func(key string) agent.Lang {
+		a, err := pg.GetAgentByKey(key)
+		if err != nil || a == nil {
+			return agent.LangZH
+		}
+		return agent.ParseLang(a.PromptLang)
+	}
+	agent.PromptOverride = func(key string, lang agent.Lang) (string, bool) {
+		a, err := pg.GetAgentByKey(key)
+		if err != nil || a == nil {
+			return "", false
+		}
+		t, err := pg.CurrentPromptLang(a.ID, string(lang))
+		if err == nil && t == "" && lang == agent.LangEN {
+			// No English history: built-in agents fall back to their English
+			// code default (renderSystem); a custom agent has none, so it keeps
+			// its own stored prompt rather than dropping to the generic default.
+			if _, builtin := agent.BuiltinPromptSeedsLang(agent.LangEN)[key]; !builtin {
+				t, err = pg.CurrentPromptLang(a.ID, string(agent.LangZH))
+			}
+		}
+		if err != nil || t == "" {
+			return "", false
+		}
+		return t, true
+	}
+	// Wire DB-stored wrap-up (settlement) prompts. Empty column → built-in default.
+	agent.WrapupOverride = func(key string, lang agent.Lang) (string, bool) {
+		a, err := pg.GetAgentByKey(key)
+		if err != nil || a == nil {
+			return "", false
+		}
+		p := lang.T(a.WrapupPrompt, a.WrapupPromptEN)
+		return p, p != ""
+	}
+	// Wire DB-stored wrap-up turn budgets. 0 / missing → built-in per-agent default.
+	agent.WrapupMaxTurnsOverride = func(key string) (int, bool) {
+		a, err := pg.GetAgentByKey(key)
+		if err != nil || a == nil || a.WrapupMaxTurns <= 0 {
+			return 0, false
+		}
+		return a.WrapupMaxTurns, true
+	}
+	// Wire DB-stored TASK-TIMEOUT wrap-up prompt/turns (worker/planner). Empty/0 → default.
+	agent.WrapupTaskTimeoutOverride = func(key string, lang agent.Lang) (string, bool) {
+		a, err := pg.GetAgentByKey(key)
+		if err != nil || a == nil {
+			return "", false
+		}
+		p := lang.T(a.TaskTimeoutWrapupPrompt, a.TaskTimeoutWrapupPromptEN)
+		return p, p != ""
+	}
+	agent.WrapupTaskTimeoutTurnsOverride = func(key string) (int, bool) {
+		a, err := pg.GetAgentByKey(key)
+		if err != nil || a == nil || a.TaskTimeoutWrapupMaxTurns <= 0 {
+			return 0, false
+		}
+		return a.TaskTimeoutWrapupMaxTurns, true
+	}
 }

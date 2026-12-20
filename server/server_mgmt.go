@@ -472,15 +472,39 @@ func (s *Server) pgSaveAgentConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, resp)
 }
 
+// promptLangParam is the prompt language a request works on: ?lang=zh|en, or the
+// agent's selected language when absent. Each language has its own prompt history
+// and wrap-up overrides, so the editor reads and writes one language at a time.
+func promptLangParam(r *http.Request, a *db.Agent) agent.Lang {
+	if l := r.URL.Query().Get("lang"); l != "" {
+		return agent.ParseLang(l)
+	}
+	return agent.ParseLang(a.PromptLang)
+}
+
+// promptLangsWithDefault lists the languages an agent has a built-in default
+// prompt in (custom agents have none).
+func promptLangsWithDefault(key string) []string {
+	out := []string{}
+	if _, ok := agent.BuiltinPromptSeeds()[key]; ok {
+		out = append(out, string(agent.LangZH))
+	}
+	if _, ok := agent.BuiltinPromptSeedsLang(agent.LangEN)[key]; ok {
+		out = append(out, string(agent.LangEN))
+	}
+	return out
+}
+
 func (s *Server) pgGetAgent(w http.ResponseWriter, r *http.Request) {
 	pg, a, ok := s.agentByKey(w, r)
 	if !ok {
 		return
 	}
-	cur, _ := pg.CurrentPrompt(a.ID)
+	lang := promptLangParam(r, a)
+	cur, _ := pg.CurrentPromptLang(a.ID, string(lang))
 	vars, _ := pg.PromptVars(a.ID)
 	vars = withGlobalVars(vars)
-	vers, _ := pg.ListPromptVersions(a.ID)
+	vers, _ := pg.ListPromptVersionsLang(a.ID, string(lang))
 	if vers == nil {
 		vers = []db.PromptVersion{}
 	}
@@ -502,14 +526,17 @@ func (s *Server) pgGetAgent(w http.ResponseWriter, r *http.Request) {
 		"visibility":   map[string]any{"mcp": mcp, "skill": sk},
 		"llm_profiles": llmProfiles, // 可绑定的 LLM 配置候选
 
-		"wrapup_prompt":            a.WrapupPrompt,                  // 已保存的收尾提示词(空=用内置默认)
-		"wrapup_default":           agent.WrapupDefault(a.Key),      // 内置默认(供占位/恢复默认)
-		"wrapup_max_turns":         a.WrapupMaxTurns,                // 已保存的收尾轮数(0=用内置默认)
-		"wrapup_max_turns_default": agent.WrapupTurnsDefault(a.Key), // 内置默认轮数(供 "0=默认N" 提示)
+		"prompt_lang":               a.PromptLang,                             // 运行时使用的语言
+		"lang":                      string(lang),                             // 本次返回的提示词/收尾词所属语言
+		"prompt_langs_with_default": promptLangsWithDefault(a.Key),            // 有内置默认的语言
+		"wrapup_prompt":             lang.T(a.WrapupPrompt, a.WrapupPromptEN), // 已保存的收尾提示词(空=用内置默认)
+		"wrapup_default":            agent.WrapupDefaultLang(a.Key, lang),     // 内置默认(供占位/恢复默认)
+		"wrapup_max_turns":          a.WrapupMaxTurns,                         // 已保存的收尾轮数(0=用内置默认)
+		"wrapup_max_turns_default":  agent.WrapupTurnsDefault(a.Key),          // 内置默认轮数(供 "0=默认N" 提示)
 		// 任务级超时收尾词(仅 worker/planner 有内置默认;task_timeout_supported 供前端决定是否显示该分区)
 		"task_timeout_wrapup_supported":         agent.TaskTimeoutWrapupDefault(a.Key) != "",
-		"task_timeout_wrapup_prompt":            a.TaskTimeoutWrapupPrompt,
-		"task_timeout_wrapup_default":           agent.TaskTimeoutWrapupDefault(a.Key),
+		"task_timeout_wrapup_prompt":            lang.T(a.TaskTimeoutWrapupPrompt, a.TaskTimeoutWrapupPromptEN),
+		"task_timeout_wrapup_default":           agent.TaskTimeoutWrapupDefaultLang(a.Key, lang),
 		"task_timeout_wrapup_max_turns":         a.TaskTimeoutWrapupMaxTurns,
 		"task_timeout_wrapup_max_turns_default": agent.WrapupTurnsDefault(a.Key),
 	})
@@ -530,7 +557,7 @@ func (s *Server) pgSavePrompt(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, bad)
 		return
 	}
-	ver, err := pg.SavePrompt(a.ID, body.Template, body.Note, "ui")
+	ver, err := pg.SavePromptLang(a.ID, string(promptLangParam(r, a)), body.Template, body.Note, "ui")
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -545,12 +572,13 @@ func (s *Server) pgResetPrompt(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tmpl, has := agent.BuiltinPromptSeeds()[a.Key]
+	lang := promptLangParam(r, a)
+	tmpl, has := agent.BuiltinPromptSeedsLang(lang)[a.Key]
 	if !has {
-		writeErr(w, 400, "This agent has no built-in default prompt, cannot restore")
+		writeErr(w, 400, "This agent has no built-in default prompt in this language, cannot restore")
 		return
 	}
-	ver, err := pg.ResetPromptToDefault(a.ID, tmpl)
+	ver, err := pg.ResetPromptToDefaultLang(a.ID, string(lang), tmpl)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -574,7 +602,7 @@ func (s *Server) pgSaveWrapup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if err := pg.SetAgentWrapupPrompt(a.Key, body.Prompt); err != nil {
+	if err := pg.SetAgentWrapupPromptLang(a.Key, string(promptLangParam(r, a)), body.Prompt); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -598,7 +626,8 @@ func (s *Server) pgResetWrapup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := pg.SetAgentWrapupPrompt(a.Key, ""); err != nil {
+	lang := promptLangParam(r, a)
+	if err := pg.SetAgentWrapupPromptLang(a.Key, string(lang), ""); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -608,7 +637,7 @@ func (s *Server) pgResetWrapup(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{
 		"ok":                       true,
-		"wrapup_default":           agent.WrapupDefault(a.Key),
+		"wrapup_default":           agent.WrapupDefaultLang(a.Key, lang),
 		"wrapup_max_turns_default": agent.WrapupTurnsDefault(a.Key),
 	})
 }
@@ -635,7 +664,7 @@ func (s *Server) pgSaveTaskTimeoutWrapup(w http.ResponseWriter, r *http.Request)
 			turns = 0
 		}
 	}
-	if err := pg.SetAgentTaskTimeoutWrapup(a.Key, body.Prompt, turns); err != nil {
+	if err := pg.SetAgentTaskTimeoutWrapupLang(a.Key, string(promptLangParam(r, a)), body.Prompt, turns); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -648,13 +677,14 @@ func (s *Server) pgResetTaskTimeoutWrapup(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if err := pg.SetAgentTaskTimeoutWrapup(a.Key, "", 0); err != nil {
+	lang := promptLangParam(r, a)
+	if err := pg.SetAgentTaskTimeoutWrapupLang(a.Key, string(lang), "", 0); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
 	writeJSON(w, 200, map[string]any{
 		"ok":                                    true,
-		"task_timeout_wrapup_default":           agent.TaskTimeoutWrapupDefault(a.Key),
+		"task_timeout_wrapup_default":           agent.TaskTimeoutWrapupDefaultLang(a.Key, lang),
 		"task_timeout_wrapup_max_turns_default": agent.WrapupTurnsDefault(a.Key),
 	})
 }
@@ -664,7 +694,7 @@ func (s *Server) pgListPromptVersions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	vers, err := pg.ListPromptVersions(a.ID)
+	vers, err := pg.ListPromptVersionsLang(a.ID, string(promptLangParam(r, a)))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -697,7 +727,7 @@ func (s *Server) pgPreviewPrompt(w http.ResponseWriter, r *http.Request) {
 	_ = decode(r, &body)
 	vars, _ := pg.PromptVars(a.ID)
 	if body.Template == "" {
-		body.Template, _ = pg.CurrentPrompt(a.ID)
+		body.Template, _ = pg.CurrentPromptLang(a.ID, string(promptLangParam(r, a)))
 	}
 	rendered, err := renderPrompt(body.Template, withGlobalVars(vars), body.Sample)
 	if err != nil {
@@ -705,6 +735,65 @@ func (s *Server) pgPreviewPrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"rendered": rendered})
+}
+
+// pgSetPromptLang switches the language an agent runs in. ?all=1 switches every
+// agent at once. Prompts of both languages stay stored; an en history with no
+// version yet gets the built-in English default (when the agent has one) so the
+// switch never leaves an agent running on a missing prompt.
+func (s *Server) pgSetPromptLang(w http.ResponseWriter, r *http.Request) {
+	pg := s.m.pg
+	if pg == nil {
+		writeErr(w, 503, "database not available")
+		return
+	}
+	var body struct {
+		Lang string `json:"lang"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if body.Lang != "zh" && body.Lang != "en" {
+		writeErr(w, 400, "lang must be zh or en")
+		return
+	}
+	var targets []*db.Agent
+	if key := r.PathValue("key"); key != "" {
+		a, err := pg.GetAgentByKey(key)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if a == nil {
+			writeErr(w, 404, "agent not found")
+			return
+		}
+		targets = []*db.Agent{a}
+	} else {
+		all, err := pg.ListAgents()
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		targets = all
+	}
+	enDefaults := agent.BuiltinPromptSeedsLang(agent.LangEN)
+	for _, a := range targets {
+		if body.Lang == "en" {
+			if tmpl, ok := enDefaults[a.Key]; ok {
+				if err := pg.SeedPromptIfEmptyLang(a.ID, "en", tmpl); err != nil {
+					writeErr(w, 500, err.Error())
+					return
+				}
+			}
+		}
+		if err := pg.SetAgentPromptLang(a.Key, body.Lang); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "lang": body.Lang, "agents": len(targets)})
 }
 
 func (s *Server) pgGetAgentVisibility(w http.ResponseWriter, r *http.Request) {

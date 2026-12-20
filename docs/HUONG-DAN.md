@@ -28,7 +28,7 @@ Tài liệu này dành cho bản ARTEX đã được chỉnh sửa trong repo n�
 | Hạng mục | Thay đổi | Chi tiết |
 |---|---|---|
 | Giao diện | Toàn bộ UI, thông báo lỗi, log, thông báo Telegram/Email, report: **tiếng Anh** | [SECURITY-AND-L10N-NOTES.md §1](../SECURITY-AND-L10N-NOTES.md) |
-| Prompt LLM | **Giữ tiếng Trung** (hợp với DeepSeek/GLM); chỉ report và retest được yêu cầu viết tiếng Anh | như trên |
+| Prompt LLM | Mặc định **tiếng Trung** (hợp với DeepSeek/GLM); report và retest được yêu cầu viết tiếng Anh. Từng agent có thể chuyển sang **tiếng Anh** trong trang Agent (ô *Run language*, nút *Apply to all agents*); hai bản prompt được giữ song song, không xoá bản nào | như trên |
 | Bảo mật | Setup token lần đầu, bỏ CORS `*`, bỏ xác thực bằng cookie, giới hạn đăng nhập sai, xoay khoá JWT, che secret MCP, header chống clickjacking | [SECURITY-AND-L10N-NOTES.md §2](../SECURITY-AND-L10N-NOTES.md) |
 | Thư viện | Vá lỗ hổng npm (26 → 6, còn lại chỉ ở CLI dev) và Go module | như trên |
 | Intercept | Vá 5 đường lách; **seed sẵn 11 rule chính sách** (không brute-force, không đổi mật khẩu, không xoá file hệ thống) | [docs/intercept-policy-rules.md](intercept-policy-rules.md) |

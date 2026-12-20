@@ -462,14 +462,36 @@ type Agent struct {
 	TriggerRunMode     string `json:"trigger_run_mode"`
 	TriggerMergeMode   string `json:"trigger_merge_mode"`
 	TriggerMaxParallel int    `json:"trigger_max_parallel"`
+	// PromptLang is the language the agent is prompted in: "zh" (original, default)
+	// or "en". Each language keeps its own prompt version history and wrap-up
+	// overrides; switching never deletes the other language.
+	PromptLang                string `json:"prompt_lang"`
+	WrapupPromptEN            string `json:"wrapup_prompt_en"`
+	TaskTimeoutWrapupPromptEN string `json:"task_timeout_wrapup_prompt_en"`
 }
 
-const agentCols = `id,key,name,COALESCE(description,''),role,builtin,enabled,COALESCE(max_turns,0),COALESCE(run_seconds,600),COALESCE(web_search,false),COALESCE(interactive_shell,false),COALESCE(wrapup_prompt,''),COALESCE(wrapup_max_turns,0),COALESCE(task_timeout_wrapup_prompt,''),COALESCE(task_timeout_wrapup_max_turns,0),COALESCE(trigger_run_mode,'serial'),COALESCE(trigger_merge_mode,'all'),COALESCE(trigger_max_parallel,5),llm_profile_id`
+// NormPromptLang maps any value to a supported prompt language ("zh" default).
+func NormPromptLang(l string) string {
+	if l == "en" {
+		return "en"
+	}
+	return "zh"
+}
+
+// promptCurCol is the agents column holding the current prompt of a language.
+func promptCurCol(lang string) string {
+	if NormPromptLang(lang) == "en" {
+		return "current_prompt_en_id"
+	}
+	return "current_prompt_id"
+}
+
+const agentCols = `id,key,name,COALESCE(description,''),role,builtin,enabled,COALESCE(max_turns,0),COALESCE(run_seconds,600),COALESCE(web_search,false),COALESCE(interactive_shell,false),COALESCE(wrapup_prompt,''),COALESCE(wrapup_max_turns,0),COALESCE(task_timeout_wrapup_prompt,''),COALESCE(task_timeout_wrapup_max_turns,0),COALESCE(trigger_run_mode,'serial'),COALESCE(trigger_merge_mode,'all'),COALESCE(trigger_max_parallel,5),llm_profile_id,COALESCE(prompt_lang,'zh'),COALESCE(wrapup_prompt_en,''),COALESCE(task_timeout_wrapup_prompt_en,'')`
 
 func scanAgent(sc interface{ Scan(...any) error }) (*Agent, error) {
 	var a Agent
 	var prof sql.NullInt64 // llm_profile_id 可空:未绑定时为 NULL
-	err := sc.Scan(&a.ID, &a.Key, &a.Name, &a.Description, &a.Role, &a.Builtin, &a.Enabled, &a.MaxTurns, &a.RunSecs, &a.WebSearch, &a.InteractiveShell, &a.WrapupPrompt, &a.WrapupMaxTurns, &a.TaskTimeoutWrapupPrompt, &a.TaskTimeoutWrapupMaxTurns, &a.TriggerRunMode, &a.TriggerMergeMode, &a.TriggerMaxParallel, &prof)
+	err := sc.Scan(&a.ID, &a.Key, &a.Name, &a.Description, &a.Role, &a.Builtin, &a.Enabled, &a.MaxTurns, &a.RunSecs, &a.WebSearch, &a.InteractiveShell, &a.WrapupPrompt, &a.WrapupMaxTurns, &a.TaskTimeoutWrapupPrompt, &a.TaskTimeoutWrapupMaxTurns, &a.TriggerRunMode, &a.TriggerMergeMode, &a.TriggerMaxParallel, &prof, &a.PromptLang, &a.WrapupPromptEN, &a.TaskTimeoutWrapupPromptEN)
 	if err == nil && prof.Valid {
 		v := prof.Int64
 		a.LLMProfileID = &v
@@ -652,7 +674,23 @@ func (d *DB) SetAgentInteractiveShell(key string, on bool) error {
 // SetAgentWrapupPrompt stores an agent's wrap-up (settlement) prompt. Empty string
 // means "use the code built-in default" — resolved at runtime by resolveWrapup.
 func (d *DB) SetAgentWrapupPrompt(key, prompt string) error {
-	_, err := d.Exec(`UPDATE agents SET wrapup_prompt=$1 WHERE key=$2`, prompt, key)
+	return d.SetAgentWrapupPromptLang(key, "zh", prompt)
+}
+
+// SetAgentWrapupPromptLang stores the wrap-up prompt override of one language.
+func (d *DB) SetAgentWrapupPromptLang(key, lang, prompt string) error {
+	col := "wrapup_prompt"
+	if NormPromptLang(lang) == "en" {
+		col = "wrapup_prompt_en"
+	}
+	_, err := d.Exec(`UPDATE agents SET `+col+`=$1 WHERE key=$2`, prompt, key)
+	return err
+}
+
+// SetAgentPromptLang switches the language an agent is prompted in. Both
+// languages' prompts and overrides stay stored.
+func (d *DB) SetAgentPromptLang(key, lang string) error {
+	_, err := d.Exec(`UPDATE agents SET prompt_lang=$1 WHERE key=$2`, NormPromptLang(lang), key)
 	return err
 }
 
@@ -667,7 +705,17 @@ func (d *DB) SetAgentWrapupMaxTurns(key string, n int) error {
 // use code built-in default; only worker/planner have one) and its turn budget
 // (0 = default). Resolved at runtime by resolveTaskTimeoutWrapup / …Turns.
 func (d *DB) SetAgentTaskTimeoutWrapup(key, prompt string, maxTurns int) error {
-	_, err := d.Exec(`UPDATE agents SET task_timeout_wrapup_prompt=$1, task_timeout_wrapup_max_turns=$2 WHERE key=$3`, prompt, maxTurns, key)
+	return d.SetAgentTaskTimeoutWrapupLang(key, "zh", prompt, maxTurns)
+}
+
+// SetAgentTaskTimeoutWrapupLang stores the task-timeout wrap-up prompt of one
+// language; the turn budget is shared by both languages.
+func (d *DB) SetAgentTaskTimeoutWrapupLang(key, lang, prompt string, maxTurns int) error {
+	col := "task_timeout_wrapup_prompt"
+	if NormPromptLang(lang) == "en" {
+		col = "task_timeout_wrapup_prompt_en"
+	}
+	_, err := d.Exec(`UPDATE agents SET `+col+`=$1, task_timeout_wrapup_max_turns=$2 WHERE key=$3`, prompt, maxTurns, key)
 	return err
 }
 
@@ -726,10 +774,13 @@ func (d *DB) PromptVars(agentID int64) ([]PromptVar, error) {
 	return out, rows.Err()
 }
 
-// CurrentPrompt returns the agent's active template text ("" if none set yet).
-func (d *DB) CurrentPrompt(agentID int64) (string, error) {
+// CurrentPrompt returns the agent's active zh template text ("" if none set yet).
+func (d *DB) CurrentPrompt(agentID int64) (string, error) { return d.CurrentPromptLang(agentID, "zh") }
+
+// CurrentPromptLang returns the agent's active template text in a language.
+func (d *DB) CurrentPromptLang(agentID int64, lang string) (string, error) {
 	var tmpl sql.NullString
-	err := d.QueryRow(`SELECT p.template_text FROM agents a JOIN agent_prompts p ON p.id=a.current_prompt_id WHERE a.id=$1`, agentID).Scan(&tmpl)
+	err := d.QueryRow(`SELECT p.template_text FROM agents a JOIN agent_prompts p ON p.id=a.`+promptCurCol(lang)+` WHERE a.id=$1`, agentID).Scan(&tmpl)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -741,14 +792,23 @@ func (d *DB) CurrentPrompt(agentID int64) (string, error) {
 // SeedTool's first-insert-only philosophy: a user's edited prompt is never
 // clobbered on restart. Idempotent — a no-op once any version exists.
 func (d *DB) SeedPromptIfEmpty(agentID int64, tmpl string) error {
+	return d.SeedPromptIfEmptyLang(agentID, "zh", tmpl)
+}
+
+// SeedPromptIfEmptyLang is SeedPromptIfEmpty for one language's history.
+func (d *DB) SeedPromptIfEmptyLang(agentID int64, lang, tmpl string) error {
 	var cur sql.NullInt64
-	if err := d.QueryRow(`SELECT current_prompt_id FROM agents WHERE id=$1`, agentID).Scan(&cur); err != nil {
+	if err := d.QueryRow(`SELECT `+promptCurCol(lang)+` FROM agents WHERE id=$1`, agentID).Scan(&cur); err != nil {
 		return err
 	}
 	if cur.Valid {
 		return nil // already seeded or user-edited → leave it
 	}
-	_, err := d.SavePrompt(agentID, tmpl, "内置默认", "system")
+	note := "内置默认"
+	if NormPromptLang(lang) == "en" {
+		note = "built-in default"
+	}
+	_, err := d.SavePromptLang(agentID, lang, tmpl, note, "system")
 	return err
 }
 
@@ -758,8 +818,24 @@ func (d *DB) ResetPromptToDefault(agentID int64, tmpl string) (int, error) {
 	return d.SavePrompt(agentID, tmpl, "恢复为内置默认", "system")
 }
 
-// SavePrompt appends a new version and points current_prompt_id at it.
+// ResetPromptToDefaultLang is ResetPromptToDefault for one language's history.
+func (d *DB) ResetPromptToDefaultLang(agentID int64, lang, tmpl string) (int, error) {
+	note := "恢复为内置默认"
+	if NormPromptLang(lang) == "en" {
+		note = "restored built-in default"
+	}
+	return d.SavePromptLang(agentID, lang, tmpl, note, "system")
+}
+
+// SavePrompt appends a new zh version and points current_prompt_id at it.
 func (d *DB) SavePrompt(agentID int64, template, note, by string) (int, error) {
+	return d.SavePromptLang(agentID, "zh", template, note, by)
+}
+
+// SavePromptLang appends a new version to one language's history and makes it
+// that language's current prompt. Version numbers are shared across languages.
+func (d *DB) SavePromptLang(agentID int64, lang, template, note, by string) (int, error) {
+	lang = NormPromptLang(lang)
 	tx, err := d.Begin()
 	if err != nil {
 		return 0, err
@@ -770,11 +846,11 @@ func (d *DB) SavePrompt(agentID int64, template, note, by string) (int, error) {
 		return 0, err
 	}
 	var pid int64
-	if err := tx.QueryRow(`INSERT INTO agent_prompts(agent_id,version,template_text,note,updated_by) VALUES ($1,$2,$3,NULLIF($4,''),NULLIF($5,'')) RETURNING id`,
-		agentID, ver, template, note, by).Scan(&pid); err != nil {
+	if err := tx.QueryRow(`INSERT INTO agent_prompts(agent_id,version,template_text,note,updated_by,lang) VALUES ($1,$2,$3,NULLIF($4,''),NULLIF($5,''),$6) RETURNING id`,
+		agentID, ver, template, note, by, lang).Scan(&pid); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(`UPDATE agents SET current_prompt_id=$1 WHERE id=$2`, pid, agentID); err != nil {
+	if _, err := tx.Exec(`UPDATE agents SET `+promptCurCol(lang)+`=$1 WHERE id=$2`, pid, agentID); err != nil {
 		return 0, err
 	}
 	return ver, tx.Commit()
@@ -785,10 +861,17 @@ type PromptVersion struct {
 	Template  string    `json:"template_text"`
 	Note      string    `json:"note,omitempty"`
 	CreatedAt time.Time `json:"ts"`
+	Lang      string    `json:"lang"`
 }
 
+// ListPromptVersions lists the zh history (newest first).
 func (d *DB) ListPromptVersions(agentID int64) ([]PromptVersion, error) {
-	rows, err := d.Query(`SELECT version,template_text,COALESCE(note,''),created_at FROM agent_prompts WHERE agent_id=$1 ORDER BY version DESC`, agentID)
+	return d.ListPromptVersionsLang(agentID, "zh")
+}
+
+// ListPromptVersionsLang lists one language's version history (newest first).
+func (d *DB) ListPromptVersionsLang(agentID int64, lang string) ([]PromptVersion, error) {
+	rows, err := d.Query(`SELECT version,template_text,COALESCE(note,''),created_at,lang FROM agent_prompts WHERE agent_id=$1 AND lang=$2 ORDER BY version DESC`, agentID, NormPromptLang(lang))
 	if err != nil {
 		return nil, err
 	}
@@ -796,7 +879,7 @@ func (d *DB) ListPromptVersions(agentID int64) ([]PromptVersion, error) {
 	out := []PromptVersion{}
 	for rows.Next() {
 		var v PromptVersion
-		if err := rows.Scan(&v.Version, &v.Template, &v.Note, &v.CreatedAt); err != nil {
+		if err := rows.Scan(&v.Version, &v.Template, &v.Note, &v.CreatedAt, &v.Lang); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -815,7 +898,7 @@ type MCPServer struct {
 	Env       json.RawMessage `json:"env"`
 	URL       string          `json:"url,omitempty"`
 	Enabled   bool            `json:"enabled"`
-	Insecure  bool            `json:"insecure"` // http: skip TLS cert verification (self-signed servers, issue #108)
+	Insecure  bool            `json:"insecure"`        // http: skip TLS cert verification (self-signed servers, issue #108)
 	Tools     []string        `json:"tools,omitempty"` // cached tool names (mcp_tools_cache)
 }
 

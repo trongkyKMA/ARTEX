@@ -456,13 +456,14 @@ func nodeConfidence(n *db.Node) string {
 // member nodes (summary + id + kind + state + confidence), the internal blood
 // edges among members, and — for a §3.1 shared-parent group — the anchor parents
 // as context ("共同父 #p"), which are NOT members.
-func buildCompressionInput(g *coldGraph, b block, nodeByID map[int64]*db.Node) string {
+func buildCompressionInput(lang Lang, g *coldGraph, b block, nodeByID map[int64]*db.Node) string {
 	memberSet := make(map[int64]bool, len(b.Members))
 	for _, m := range b.Members {
 		memberSet[m] = true
 	}
 	var sb strings.Builder
-	sb.WriteString("【成员节点（要压缩的）】：\n")
+	sb.WriteString(lang.T("【成员节点（要压缩的）】：\n", `[Member nodes (to compress)]:
+`))
 	for _, m := range b.Members {
 		n := nodeByID[m]
 		kind := "fact"
@@ -485,18 +486,22 @@ func buildCompressionInput(g *coldGraph, b block, nodeByID map[int64]*db.Node) s
 	for _, m := range b.Members {
 		for _, to := range g.children[m] {
 			if memberSet[to] {
-				edgeLines = append(edgeLines, fmt.Sprintf("- #%d 产出/派生→ #%d", m, to))
+				edgeLines = append(edgeLines, fmt.Sprintf(lang.T("- #%d 产出/派生→ #%d", "- #%d produced/derived → #%d"), m, to))
 			}
 		}
 	}
 	if len(edgeLines) > 0 {
-		sb.WriteString("\n【成员之间的血缘边（父→子）】：\n")
+		sb.WriteString(lang.T("\n【成员之间的血缘边（父→子）】：\n", `
+[Lineage edges between members (parent → child)]:
+`))
 		sort.Strings(edgeLines)
 		sb.WriteString(strings.Join(edgeLines, "\n"))
 		sb.WriteByte('\n')
 	}
 	if len(b.Anchors) > 0 {
-		sb.WriteString("\n【共同父 / 上下文锚（不是成员，只用于理解这些结果从哪个意图探出）】：\n")
+		sb.WriteString(lang.T("\n【共同父 / 上下文锚（不是成员，只用于理解这些结果从哪个意图探出）】：\n", `
+[Shared parent / context anchor (not members; only to understand which intent these results were explored from)]:
+`))
 		for _, a := range b.Anchors {
 			n := nodeByID[a]
 			state := ""
@@ -512,9 +517,11 @@ func buildCompressionInput(g *coldGraph, b block, nodeByID map[int64]*db.Node) s
 // compress runs the §4 body LLM call on one block. Uses the same model the agent
 // runs on; thinking disabled (a pure summarization step).
 func (c *Compactor) compress(ctx context.Context, g *coldGraph, b block, nodeByID map[int64]*db.Node) (string, error) {
+	// The digest body is read by the planner, so it is written in the planner's language.
+	lang := LangOf("planner")
 	req := llm.CompletionRequest{
-		System:    []string{compressionSystemPrompt},
-		Messages:  []llm.Message{llm.UserText(buildCompressionInput(g, b, nodeByID))},
+		System:    []string{lang.T(compressionSystemPrompt, compressionSystemPromptEN)},
+		Messages:  []llm.Message{llm.UserText(buildCompressionInput(lang, g, b, nodeByID))},
 		MaxTokens: 1500,
 		Thinking:  "disabled",
 	}
@@ -546,3 +553,21 @@ const compressionSystemPrompt = `你在压缩一组【彼此关联】的探索�
 6. 长度随内容自适应：结论少就短，多且互不相同就写够——但整体显著短于所有输入 summary 的总和。
 
 只输出 body 正文本身。`
+
+// compressionSystemPromptEN is compressionSystemPrompt in English.
+const compressionSystemPromptEN = `You are compressing a group of [interrelated] exploration nodes into one synthesized conclusion (body), so the planner can quickly grasp "what has been established in this area".
+
+The input is a connected sub-graph:
+- Nodes: each is the summary (one sentence) of an intent or a fact, with id, type (intent/fact), state and confidence (if any).
+- Relations: the lineage edges between nodes (A derived from B / A produced B), showing how they connect.
+- If the nodes have no direct lineage edge but belong to the same upstream intent (that upstream intent is given separately as "shared parent #p"), synthesize them as "what this intent (#p) found". The shared parent is only a context anchor, not a member to compress.
+
+Write one body from this:
+1. Synthesize, do not list: follow the relations to chain cause and effect (which fact led to which intent, which intent produced which conclusion), told as "what this area of exploration established"; do not copy every summary.
+2. Keep distinctions: state conclusions that differ separately; do not blend them into one vague sentence.
+3. Keep evidence strength: mark conclusions that carry confidence as observed / inferred; make clear that an inferred negative/doubtful conclusion is only an inference that can be reviewed, never a verdict.
+4. Keep ids: after each conclusion note the source node ids (e.g. "… (#12,#28)"), so the planner can recover the original nodes by id.
+5. State things positively and only what the input contains: no guessing, no judgements absent from the input.
+6. Let the length follow the content: short when there are few conclusions, long enough when there are many distinct ones, but clearly shorter overall than the sum of all input summaries.
+
+Output only the body text itself.`

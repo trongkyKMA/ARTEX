@@ -700,16 +700,16 @@ func (s *Server) nextTriggerRun(agentKey string, cfg triggerBehavior) triggeredR
 // times N fires was the dominant bloat). Returns "" for interval/none triggers
 // (taskID==0, no task context). desc/goal are truncated to keep even a single copy
 // bounded.
-func taskContextHeader(taskID int64, desc, goal string) string {
+func taskContextHeader(lang agent.Lang, taskID int64, desc, goal string) string {
 	if desc == "" && goal == "" {
 		// No task context to show (interval/none fire, or a merged run that already
 		// embedded its per-task headers and cleared these fields).
 		return ""
 	}
 	if goal != "" {
-		return fmt.Sprintf("【任务 #%d %s（目标：%s）】", taskID, trunc(desc, 200), trunc(goal, 500))
+		return fmt.Sprintf(lang.T("【任务 #%d %s（目标：%s）】", "[Task #%d %s (goal: %s)]"), taskID, trunc(desc, 200), trunc(goal, 500))
 	}
-	return fmt.Sprintf("【任务 #%d %s】", taskID, trunc(desc, 200))
+	return fmt.Sprintf(lang.T("【任务 #%d %s】", "[Task #%d %s]"), taskID, trunc(desc, 200))
 }
 
 // finalTriggerMessage renders the message actually sent to the agent for a single
@@ -717,7 +717,7 @@ func taskContextHeader(taskID int64, desc, goal string) string {
 // body. Merged runs embed their per-task headers inline and clear taskDesc/taskGoal,
 // so this returns their message unchanged.
 func finalTriggerMessage(item triggeredRun) string {
-	if h := taskContextHeader(item.taskID, item.taskDesc, item.taskGoal); h != "" {
+	if h := taskContextHeader(agent.LangOf(item.agentKey), item.taskID, item.taskDesc, item.taskGoal); h != "" {
 		return h + "\n" + item.message
 	}
 	return item.message
@@ -732,13 +732,17 @@ func mergeTriggeredRuns(items []triggeredRun) triggeredRun {
 		return items[0]
 	}
 	first := items[0]
+	lang := agent.LangOf(first.agentKey)
 	var b strings.Builder
-	fmt.Fprintf(&b, "【本会话合并了任务 #%d 的 %d 条触发事件，请一并处理】\n", first.taskID, len(items))
-	if h := taskContextHeader(first.taskID, first.taskDesc, first.taskGoal); h != "" {
+	fmt.Fprintf(&b, lang.T("【本会话合并了任务 #%d 的 %d 条触发事件，请一并处理】\n", "[This session merges the trigger events of task #%d (%d events); handle them together]\n"), first.taskID, len(items))
+	if h := taskContextHeader(lang, first.taskID, first.taskDesc, first.taskGoal); h != "" {
 		fmt.Fprintf(&b, "%s\n", h) // same task → task context appears once
 	}
 	for i, it := range items {
-		fmt.Fprintf(&b, "\n── 触发 %d ──\n%s\n", i+1, it.message)
+		fmt.Fprintf(&b, lang.T("\n── 触发 %d ──\n%s\n", `
+── Trigger %d ──
+%s
+`), i+1, it.message)
 	}
 	return triggeredRun{
 		agentKey:  first.agentKey,
@@ -761,6 +765,7 @@ func mergeAllRuns(items []triggeredRun) triggeredRun {
 		return items[0]
 	}
 	first := items[0]
+	lang := agent.LangOf(first.agentKey)
 	order := []int64{}
 	groups := map[int64][]triggeredRun{}
 	for _, it := range items {
@@ -770,16 +775,19 @@ func mergeAllRuns(items []triggeredRun) triggeredRun {
 		groups[it.taskID] = append(groups[it.taskID], it)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "【本会话合并了队列中的 %d 条触发事件（共 %d 个任务），请一并处理】\n", len(items), len(order))
+	fmt.Fprintf(&b, lang.T("【本会话合并了队列中的 %d 条触发事件（共 %d 个任务），请一并处理】\n", "[This session merges %d queued trigger events (%d tasks in total); handle them together]\n"), len(items), len(order))
 	seq := 0
 	for _, tid := range order {
 		g := groups[tid]
-		if h := taskContextHeader(tid, g[0].taskDesc, g[0].taskGoal); h != "" {
+		if h := taskContextHeader(lang, tid, g[0].taskDesc, g[0].taskGoal); h != "" {
 			fmt.Fprintf(&b, "\n%s\n", h) // same task → context appears once, even if interleaved
 		}
 		for _, it := range g {
 			seq++
-			fmt.Fprintf(&b, "\n── 触发 %d（task#%d）──\n%s\n", seq, tid, it.message)
+			fmt.Fprintf(&b, lang.T("\n── 触发 %d（task#%d）──\n%s\n", `
+── Trigger %d (task#%d) ──
+%s
+`), seq, tid, it.message)
 		}
 	}
 	return triggeredRun{

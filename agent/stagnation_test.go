@@ -69,14 +69,14 @@ func TestStagnationOverviewPlannerOnly(t *testing.T) {
 		stagnationIntent(2, "Brute force login form 2"),
 		stagnationIntent(3, "Brute force login form 3"),
 	}
-	st := stagnationOverview(done, nil)
+	st := stagnationOverview(LangZH, done, nil)
 	if st == nil || st["instruction"] == "" {
 		t.Fatalf("stagnationOverview = %+v, want a block with an instruction", st)
 	}
 	if dirs, _ := st["directions"].([]map[string]any); len(dirs) != 1 {
 		t.Fatalf("directions = %+v", st["directions"])
 	}
-	if stagnationOverview(done[:1], nil) != nil {
+	if stagnationOverview(LangZH, done[:1], nil) != nil {
 		t.Fatal("no block expected when nothing stagnates")
 	}
 	for _, who := range []string{"planner", "human", "orchestrator"} {

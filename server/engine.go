@@ -562,6 +562,9 @@ const defaultEmptyTurnNudges = 2
 const emptyTurnNudge = "【空转提醒】你上一轮只输出了思考过程，既没有给出正文回复，也没有调用任何工具，" +
 	"这一轮等于没有产出。请直接执行你刚才想好的下一步：要么调用工具，要么给出结论文字。不要重复思考。"
 
+const emptyTurnNudgeEN = "[Idle turn reminder] Your last turn only produced thinking, with neither a text reply nor any tool call, " +
+	"so it produced nothing. Carry out the next step you just worked out right away: either call a tool or give the conclusion text. Do not think it over again."
+
 // isThinkingOnlyTurn reports whether the latest assistant turn produced neither
 // text nor a tool call — i.e. the model spent the whole round thinking.
 func isThinkingOnlyTurn(messages []llm.Message) bool {
@@ -598,8 +601,9 @@ func (h taskGuardHooks) Stop(ctx context.Context, messages []llm.Message) (bool,
 
 func (h steerHooks) PreToolUse(ctx context.Context, name string, input []byte) (bool, string, []byte) {
 	if msg, ok := h.drain(); ok {
-		return true, "【规划者实时纠偏】" + msg +
-			"\n（这是规划者对本意图的即时指令；本次工具调用未执行，请据此调整下一步。若与你当前打算冲突，以此为准。）", nil
+		return true, agent.LangFrom(ctx).T("【规划者实时纠偏】", "[Live course correction from the planner] ") + msg +
+			agent.LangFrom(ctx).T("\n（这是规划者对本意图的即时指令；本次工具调用未执行，请据此调整下一步。若与你当前打算冲突，以此为准。）", `
+(This is the planner's immediate instruction for this intent; this tool call was not executed. Adjust your next step accordingly. If it conflicts with your current plan, it takes precedence.)`), nil
 	}
 	if h.inner != nil {
 		return h.inner.PreToolUse(ctx, name, input)
@@ -637,7 +641,7 @@ func (h steerHooks) Stop(ctx context.Context, messages []llm.Message) (bool, []s
 		return prevent, blocking, msg
 	}
 	log.Printf("[work %s] idle turn (thinking only, no text or tools), injecting continuation prompt (%d/%d)", h.label, n, h.limit)
-	return false, []string{emptyTurnNudge}, ""
+	return false, []string{agent.LangFrom(ctx).T(emptyTurnNudge, emptyTurnNudgeEN)}, ""
 }
 
 // KillWork cancels the in-flight work running intentID (planner's kill_work tool).

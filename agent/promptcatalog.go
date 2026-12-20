@@ -110,7 +110,15 @@ const ReporterDefaultPrompt = `你是一个授权渗透测试系统里的**漏�
 // keyed by agent key. The server seeds these into agent_prompts on startup (only
 // when an agent has no prompt yet), so the DB becomes the authoritative, editable
 // source while the same string stays as the in-code render fallback.
-func BuiltinPromptSeeds() map[string]string {
+func BuiltinPromptSeeds() map[string]string { return BuiltinPromptSeedsLang(LangZH) }
+
+// BuiltinPromptSeedsLang returns the default editable prompt bodies in lang. For
+// en only the agents that have an English default are listed; the server seeds
+// those into their en version history.
+func BuiltinPromptSeedsLang(lang Lang) map[string]string {
+	if lang == LangEN {
+		return builtinPromptsEN()
+	}
 	return map[string]string{
 		"goals":     goalsDefaultTmpl,
 		"planner":   plannerDefaultTmpl,

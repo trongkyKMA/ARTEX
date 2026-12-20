@@ -19,6 +19,7 @@ import (
 	"github.com/Autumn-27/artex/enrich"
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/promptlang"
 	"github.com/Autumn-27/artex/traffic"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -726,11 +727,14 @@ func encodeJSON(v any) json.RawMessage {
 // ToolAugment); the tools table then filters them per-agent binding. Currently the
 // traffic tools, gated by the global capture switch: empty when capture is off, so
 // no agent gets traffic_search/traffic_get regardless of binding.
-func (m *Manager) HostTools() []actool.CoreTool {
+func (m *Manager) HostTools() []actool.CoreTool { return m.HostToolsLang(promptlang.ZH) }
+
+// HostToolsLang is HostTools with the traffic tools' text in lang.
+func (m *Manager) HostToolsLang(lang promptlang.Lang) []actool.CoreTool {
 	if m.traffic == nil || !m.TrafficEnabled() {
 		return nil
 	}
-	return m.traffic.Tools()
+	return m.traffic.ToolsLang(lang)
 }
 
 func (m *Manager) Assets() *pgdb.AssetStore  { return m.assets }
@@ -892,6 +896,9 @@ func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.Task
 	if len(opts.CompanyIDs) > 0 {
 		m.companyMu.Lock()
 		defer m.companyMu.Unlock()
+	}
+	if opts.OriginLang == "" {
+		opts.OriginLang = string(agent.LangOf("planner")) // the origin fact is read by the planner
 	}
 	pt, err := m.pg.CreateTaskWithOptions(description, goal, opts)
 	if err != nil {

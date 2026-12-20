@@ -128,12 +128,15 @@ func (p *Planner) SetSteerWork(fn func(intentID int64, msg string) error) { p.st
 
 // renderPlannerTodos formats the persistent planning todo for injection into the
 // wake-up prompt (empty when there are no todos yet — first wake-up).
-func renderPlannerTodos(items []actool.Todo) string {
+func renderPlannerTodos(lang Lang, items []actool.Todo) string {
 	if len(items) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\n\n【你的规划待办（跨唤醒保留，上一轮你写的）】：\n")
+	b.WriteString(lang.T("\n\n【你的规划待办（跨唤醒保留，上一轮你写的）】：\n", `
+
+[Your planning todos (kept across wakes, written by you last round)]:
+`))
 	for _, it := range items {
 		mark := map[actool.TodoStatus]string{actool.TodoPending: "☐", actool.TodoInProgress: "▶", actool.TodoCompleted: "✔"}[it.Status]
 		if mark == "" {
@@ -141,7 +144,7 @@ func renderPlannerTodos(items []actool.Todo) string {
 		}
 		b.WriteString(fmt.Sprintf("  %s %s\n", mark, it.Content))
 	}
-	b.WriteString("据此推进：只对【前置步骤已完成 / 其依赖的 fact 已存在】的下一步派意图；用 TodoWrite 更新清单（把已被 fact 满足的步骤标 completed）。不要重复派已在清单里 pending/in_progress 的步骤。")
+	b.WriteString(lang.T("据此推进：只对【前置步骤已完成 / 其依赖的 fact 已存在】的下一步派意图；用 TodoWrite 更新清单（把已被 fact 满足的步骤标 completed）。不要重复派已在清单里 pending/in_progress 的步骤。", "Proceed from these: dispatch an intent only for the next step whose [prerequisite steps are done / facts it depends on exist]; update the list with TodoWrite (mark steps already satisfied by a fact as completed). Do not re-dispatch steps that are already pending/in_progress in the list."))
 	return b.String()
 }
 
@@ -172,53 +175,67 @@ type TriggerEvent struct {
 // worker — which intent + its output conclusion; for a finding — which intent +
 // what was found. Empty for time/heartbeat wakes. Reads the store (best-effort;
 // a blank field never blocks the round).
-func renderTriggers(ts *db.ExplorationStore, evs []TriggerEvent) string {
+func renderTriggers(lang Lang, ts *db.ExplorationStore, evs []TriggerEvent) string {
 	if len(evs) == 0 || ts == nil {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\n\n【本次触发本轮的实际变动（先看这里，再决定是否补方向）】：")
+	b.WriteString(lang.T("\n\n【本次触发本轮的实际变动（先看这里，再决定是否补方向）】：", `
+
+[The actual changes that triggered this round (look here first, then decide whether to add directions)]:`))
 	for _, ev := range evs {
 		switch ev.Kind {
 		case "goal":
 			if len(ev.Goals) == 1 {
-				b.WriteString(fmt.Sprintf("\n- 人（主 agent）新增了一个目标：%s —— 新的待达成目标，请据此补充探索方向（若尚无对应意图）。", ev.Goals[0]))
+				b.WriteString(fmt.Sprintf(lang.T("\n- 人（主 agent）新增了一个目标：%s —— 新的待达成目标，请据此补充探索方向（若尚无对应意图）。", `
+- The human (main agent) added a goal: %s. It is a new goal to achieve; add exploration directions for it (if no intent covers it yet).`), ev.Goals[0]))
 			} else {
-				b.WriteString(fmt.Sprintf("\n- 人（主 agent）新增了 %d 个目标：%s —— 均为新的待达成目标，请逐一为尚无对应意图的目标补充探索方向。", len(ev.Goals), strings.Join(ev.Goals, "；")))
+				b.WriteString(fmt.Sprintf(lang.T("\n- 人（主 agent）新增了 %d 个目标：%s —— 均为新的待达成目标，请逐一为尚无对应意图的目标补充探索方向。", `
+- The human (main agent) added %d goals: %s. All are new goals to achieve; add exploration directions for each goal that has no intent yet.`), len(ev.Goals), strings.Join(ev.Goals, lang.T("；", "; "))))
 			}
 		case "hint":
 			if len(ev.Hints) == 1 {
-				b.WriteString(fmt.Sprintf("\n- 人（主 agent）新增了一条战略提示：%s —— 已挂到探索图上，请据此调整/补充探索方向（若尚无对应意图）。", ev.Hints[0]))
+				b.WriteString(fmt.Sprintf(lang.T("\n- 人（主 agent）新增了一条战略提示：%s —— 已挂到探索图上，请据此调整/补充探索方向（若尚无对应意图）。", `
+- The human (main agent) added a strategic hint: %s. It is attached to the exploration graph; adjust/add exploration directions accordingly (if no intent covers it yet).`), ev.Hints[0]))
 			} else {
-				b.WriteString(fmt.Sprintf("\n- 人（主 agent）新增了 %d 条战略提示：%s —— 均已挂到探索图上，请逐一据此调整/补充探索方向。", len(ev.Hints), strings.Join(ev.Hints, "；")))
+				b.WriteString(fmt.Sprintf(lang.T("\n- 人（主 agent）新增了 %d 条战略提示：%s —— 均已挂到探索图上，请逐一据此调整/补充探索方向。", `
+- The human (main agent) added %d strategic hints: %s. All are attached to the exploration graph; adjust/add exploration directions for each of them.`), len(ev.Hints), strings.Join(ev.Hints, lang.T("；", "; "))))
 			}
 		case "approval":
 			if ev.Summary == "approve" {
-				b.WriteString(fmt.Sprintf("\n- 人批准了一项 cve-verify needs_approval 步骤，已登记为允许类操作约束，并已直投意图 #%d 执行它：%s —— 不要再为它重复派意图。", ev.IntentID, ev.Detail))
+				b.WriteString(fmt.Sprintf(lang.T("\n- 人批准了一项 cve-verify needs_approval 步骤，已登记为允许类操作约束，并已直投意图 #%d 执行它：%s —— 不要再为它重复派意图。", `
+- The human approved a cve-verify needs_approval step. It is registered as an allow operation constraint and intent #%d was dispatched directly to run it: %s. Do not dispatch another intent for it.`), ev.IntentID, ev.Detail))
 			} else {
-				b.WriteString(fmt.Sprintf("\n- 人拒绝了一项 cve-verify needs_approval 步骤，已登记为禁止类操作约束：%s —— 不得为它或其变体派意图。", ev.Detail))
+				b.WriteString(fmt.Sprintf(lang.T("\n- 人拒绝了一项 cve-verify needs_approval 步骤，已登记为禁止类操作约束：%s —— 不得为它或其变体派意图。", `
+- The human rejected a cve-verify needs_approval step. It is registered as a deny operation constraint: %s. Never dispatch an intent for it or any variant of it.`), ev.Detail))
 			}
 		case "goal_deleted":
-			b.WriteString(fmt.Sprintf("\n- 人删除了该目标：%s —— 该目标已移除，请据此重判剩余目标/方向（不必再为它派意图）。", ev.Detail))
+			b.WriteString(fmt.Sprintf(lang.T("\n- 人删除了该目标：%s —— 该目标已移除，请据此重判剩余目标/方向（不必再为它派意图）。", `
+- The human deleted this goal: %s. The goal is removed; re-judge the remaining goals/directions accordingly (no need to dispatch intents for it any more).`), ev.Detail))
 		case "goal_edited":
-			b.WriteString(fmt.Sprintf("\n- 人修改了目标，由「%s」变为「%s」—— 请据新目标调整探索方向（原方向若已不适用请停派）。", ev.OldGoal, ev.NewGoal))
+			b.WriteString(fmt.Sprintf(lang.T("\n- 人修改了目标，由「%s」变为「%s」—— 请据新目标调整探索方向（原方向若已不适用请停派）。", `
+- The human changed a goal from "%s" to "%s". Adjust the exploration directions to the new goal (stop dispatching old directions that no longer apply).`), ev.OldGoal, ev.NewGoal))
 		case "finding":
-			b.WriteString(fmt.Sprintf("\n- 意图 #%d（%s）的 worker 报告了一个 finding：%s", ev.IntentID, intentSummary(ts, ev.IntentID), ev.Detail))
+			b.WriteString(fmt.Sprintf(lang.T("\n- 意图 #%d（%s）的 worker 报告了一个 finding：%s", `
+- The worker of intent #%d (%s) reported a finding: %s`), ev.IntentID, intentSummary(ts, ev.IntentID), ev.Detail))
 		case "cancelled":
 			// 意图内容优先用删除时捕获的 Summary（真删除后节点已不存在，intentSummary 查不到）。
 			sm := ev.Summary
 			if sm == "" {
 				sm = intentSummary(ts, ev.IntentID)
 			}
-			b.WriteString(fmt.Sprintf("\n- 意图 #%d 由用户删除，意图内容是：%s、删除原因是：%s。该意图已删除（不再执行）；请据此重新规划。", ev.IntentID, sm, ev.Detail))
+			b.WriteString(fmt.Sprintf(lang.T("\n- 意图 #%d 由用户删除，意图内容是：%s、删除原因是：%s。该意图已删除（不再执行）；请据此重新规划。", `
+- Intent #%d was deleted by the user. Intent content: %s; deletion reason: %s. The intent is deleted (it will not run); re-plan accordingly.`), ev.IntentID, sm, ev.Detail))
 		default: // "done"
-			b.WriteString(fmt.Sprintf("\n- 意图 #%d（%s）的 worker 结束，输出结论：%s", ev.IntentID, intentSummary(ts, ev.IntentID), workerOutput(ts, ev.IntentID)))
+			b.WriteString(fmt.Sprintf(lang.T("\n- 意图 #%d（%s）的 worker 结束，输出结论：%s", `
+- The worker of intent #%d (%s) finished with this output: %s`), ev.IntentID, intentSummary(ts, ev.IntentID), workerOutput(lang, ts, ev.IntentID)))
 			if fids := factIDsYielded(ts, ev.IntentID); fids != "" {
-				b.WriteString(fmt.Sprintf("；本意图新产生的事实 id：%s ", fids))
+				b.WriteString(fmt.Sprintf(lang.T("；本意图新产生的事实 id：%s ", "; fact ids newly produced by this intent: %s "), fids))
 			}
 		}
 	}
-	b.WriteString("\n（完整细节可 node_detail / get_worker_output / list_findings 再查。）")
+	b.WriteString(lang.T("\n（完整细节可 node_detail / get_worker_output / list_findings 再查。）", `
+(For full details, query node_detail / get_worker_output / list_findings.)`))
 	return b.String()
 }
 
@@ -254,10 +271,10 @@ func intentSummary(ts *db.ExplorationStore, id int64) string {
 
 // workerOutput returns the finished worker's conclusion for an intent — the last
 // 'result' (else 'text') activity's full detail, truncated. Same source get_worker_output uses.
-func workerOutput(ts *db.ExplorationStore, id int64) string {
+func workerOutput(lang Lang, ts *db.ExplorationStore, id int64) string {
 	acts, _, err := ts.ActivityList(&id, 0, 1000)
 	if err != nil {
-		return "(取输出失败)"
+		return lang.T("(取输出失败)", "(failed to read output)")
 	}
 	var pick *db.Activity
 	for i := range acts {
@@ -268,23 +285,23 @@ func workerOutput(ts *db.ExplorationStore, id int64) string {
 		}
 	}
 	if pick == nil {
-		return "(该 work 尚无输出记录)"
+		return lang.T("(该 work 尚无输出记录)", "(this work has no output record yet)")
 	}
 	out, _ := ts.ActivityDetail(pick.ID)
 	if out == "" {
 		out = pick.Summary
 	}
-	return truncOutput(out, 800)
+	return truncOutput(lang, out, 800)
 }
 
 // truncOutput caps a worker-output blob so the trigger context doesn't bloat the
 // system prompt every round; full text is one get_worker_output call away.
-func truncOutput(s string, n int) string {
+func truncOutput(lang Lang, s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {
 		return s
 	}
-	return string(r[:n]) + " …（已截断，完整见 get_worker_output）"
+	return string(r[:n]) + lang.T(" …（已截断，完整见 get_worker_output）", " …(truncated; see get_worker_output for the full text)")
 }
 
 // renderGraphOverview folds the pre-computed graph_overview snapshot into the
@@ -292,12 +309,15 @@ func truncOutput(s string, n int) string {
 // hand — saving the round-trip it would otherwise spend calling the tool. It is
 // the exact same JSON graph_overview would return; deeper detail is still one
 // tool call away (node_detail / list_facts / …).
-func renderGraphOverview(data map[string]any) string {
+func renderGraphOverview(lang Lang, data map[string]any) string {
 	b, err := json.Marshal(data)
 	if err != nil {
 		return "" // fall back to the model calling graph_overview itself
 	}
-	return "\n\n【本轮态势（graph_overview 预取，等同你调用该工具的返回；需要细节再按需调 node_detail/list_facts 等）】：\n" + string(b)
+	return lang.T("\n\n【本轮态势（graph_overview 预取，等同你调用该工具的返回；需要细节再按需调 node_detail/list_facts 等）】：\n", `
+
+[Situation this round (graph_overview prefetched, same as calling that tool; call node_detail/list_facts etc. for more detail when needed)]:
+`) + string(b)
 }
 
 // plannerDefaultTmpl is the built-in EDITABLE body (段 [A]) of the planner prompt,
@@ -347,9 +367,9 @@ const plannerDefaultTmpl = `你是一个网络安全平台授权渗透测试系�
 
 不重复、不硬凑；但目标未达成、又有未覆盖且更深的打法时，该派就派。简洁、聚焦、高效。`
 
-func plannerSystem(goal, dataDir, workDir string) string {
-	body := renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
-	return body + artifactSpec(workDir)
+func plannerSystem(lang Lang, goal, dataDir, workDir string) string {
+	body := renderSystem(lang, "planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
+	return body + artifactSpec(lang, workDir)
 }
 
 // Plan runs one planning round. emit, if non-nil, receives the planner's execution
@@ -371,7 +391,11 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// compaction. Synchronous part is cheap (a few queries); the LLM compaction
 	// runs in a detached goroutine so it never adds latency to this round.
 	p.compactor.OnPlannerRound(ctx, ts)
+	// The round's prompt language is fixed at start; a UI switch applies to the next round.
+	lang := LangOf("planner")
+	ctx = WithLang(ctx, lang)
 	tsx := NewToolSet(ts, "planner")
+	tsx.SetLang(lang)
 	tsx.SetFindingRecorder(p.findingRecorder)
 	if as != nil {
 		tsx.SetAssetStore(as, as.Companies())
@@ -394,28 +418,30 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// 关键态势（刚完成的意图 + 预取的完整图）改放【本轮 user 输入】(见下方 input)，system
 	// 只留静态规划正文。move-out 让 system 每轮稳定、更利于缓存；代价是若单轮变长，态势可能
 	// 被 compaction 压缩（planner 单轮通常短，风险低）。situational 会拼进下方 input。
-	situational := renderTriggers(ts, triggers) + renderGraphOverview(tsx.graphOverviewData())
+	situational := renderTriggers(lang, ts, triggers) + renderGraphOverview(lang, tsx.graphOverviewData())
 	// 任务级 deadline / 终局模式(经 ctx 注入,见 taskclock.go)。终局那一轮把任务超时
 	// planner 收尾词作为【本轮操作指令】拼进本轮 user 输入(随 situational),让它只做最后
 	// 目标判定、不产新意图。
 	tc := taskClockFrom(ctx)
 	if tc.Final {
-		situational += "\n\n【任务终局收尾（本轮特殊指令，覆盖上面的常规规划流程）】：" + resolveTaskTimeoutWrapup("planner")
+		situational += lang.T("\n\n【任务终局收尾（本轮特殊指令，覆盖上面的常规规划流程）】：", `
+
+[Task final wrap-up (special instruction for this round, overriding the normal planning flow above)]: `) + resolveTaskTimeoutWrapup(lang, "planner")
 	}
 	// 本任务的工作目录 <workDir>/tasks/<taskID>，先建好。
 	taskDir := ensureRunDir(p.workDir, taskID, 0)
 	ctx = intercept.WithReviewContext(ctx, taskDir, intercept.ReviewBackground{})
-	sysBody := plannerSystem(goal, p.workDir, taskDir)
+	sysBody := plannerSystem(lang, goal, p.workDir, taskDir)
 	if p.wantConstraints() {
-		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,框定探索边界
+		sysBody += constraintBlock(lang, ts) // 操作约束(若有)注入系统提示,框定探索边界
 	}
 	system, boundary := deferredSystem(sysBody, def)
 	// planner 无自身墙钟预算;有 deadline 时把 MaxDuration 夹逼到剩余,让在跑的规划轮在
 	// 任务到点时进收尾(因超时→任务超时词,因步数→per-run 词)。
 	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, 0)
-	settle := wrapupSettlement("planner", nil)
+	settle := wrapupSettlement(lang, "planner", nil)
 	if tc.DeadlineUnix > 0 {
-		settle = wrapupSettlementForTask("planner", nil, clamped)
+		settle = wrapupSettlementForTask(lang, "planner", nil, clamped)
 	}
 	opts := agentcore.Options{
 		Provider:        p.prov,
@@ -467,17 +493,19 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// 指令 + 跨唤醒待办（todo 是模型自己的规划便签，可再生，放 user 即可）。
 	// 开场白按「本轮有无具体变动」分两种：有变动 → 指向下方【实际变动】块；无变动
 	// (心跳定时巡检 / hint / 恢复等) → 别谎称"图发生了变化",转而提示顺带复查在跑意图。
-	lead := "刚有具体变动（见下面的【本次触发本轮的实际变动】），据此规划下一步："
+	lead := lang.T("刚有具体变动（见下面的【本次触发本轮的实际变动】），据此规划下一步：", "There are concrete changes just now (see [The actual changes that triggered this round] below); plan the next step from them:")
 	if len(triggers) == 0 {
-		lead = "本轮是**定时巡检（心跳到点）/无具体变动信号**的唤醒——图不一定有新变动。顺带复查在跑意图：长时间无进展或跑偏的用 steer_work 纠偏、方向整个错的用 kill_work 止损；再判定目标、决定是否补方向："
+		lead = lang.T("本轮是**定时巡检（心跳到点）/无具体变动信号**的唤醒——图不一定有新变动。顺带复查在跑意图：长时间无进展或跑偏的用 steer_work 纠偏、方向整个错的用 kill_work 止损；再判定目标、决定是否补方向：", "This round is a **scheduled check (heartbeat) / wake without a concrete change signal**; the graph may not have changed. Also review the running intents: correct ones that made no progress for a long time or drifted with steer_work, and stop ones heading entirely the wrong way with kill_work; then judge the goals and decide whether to add directions:")
 		// 心跳/无变动唤醒时,若全图已无任何 open 或 running 意图 → 探索已停摆(没 worker 在跑、
 		// 也没排队方向)。明确告知 planner 并强制其本轮补出新方向,别只复查在跑意图后空转一轮。
 		if active, err := ts.HasActiveIntent(); err == nil && !active {
-			lead = "本轮是**定时巡检（心跳到点）**的唤醒,且当前**已没有任何 open 或 running 的意图**——没有 worker 在跑、也没有排队中的方向,探索已停摆。你**必须**在本轮二选一:产出一个或多个向目标推进、且与图中既有意图**本质不同**的新意图;或在范围内方向确已穷尽时调 declare_exhausted 结束任务(不得空转一轮)。先据下面的态势判定目标是否已达成,未达成则补方向或宣告穷尽："
+			lead = lang.T("本轮是**定时巡检（心跳到点）**的唤醒,且当前**已没有任何 open 或 running 的意图**——没有 worker 在跑、也没有排队中的方向,探索已停摆。你**必须**在本轮二选一:产出一个或多个向目标推进、且与图中既有意图**本质不同**的新意图;或在范围内方向确已穷尽时调 declare_exhausted 结束任务(不得空转一轮)。先据下面的态势判定目标是否已达成,未达成则补方向或宣告穷尽：", "This round is a **scheduled check (heartbeat)** wake, and there is currently **no open or running intent at all**: no worker is running and no direction is queued, so exploration has stalled. You **must** do one of two things this round: produce one or more new intents that move toward the goal and are **substantively different** from the existing intents in the graph; or, if the directions in scope are truly exhausted, call declare_exhausted to end the task (an idle round is not allowed). First judge from the situation below whether the goal is met; if not, add directions or declare exhaustion:")
 		}
 	}
-	input := lead + situational + "\n\n据上面的态势，判定目标。目标已【真正达成】（已拿到目标成果/已确认目标漏洞）时用 prove_goal 逐个标记。**硬底线：只要目标尚未达成、且当前没有任何 open 或 running 意图（frontier_open=0 且 running_intents 为空），本轮要么产出至少一个本质不同、尚未覆盖的新意图，要么（方向确已穷尽时）调 declare_exhausted 结束任务——不要换措辞重派旧方向。仅当已有 open/running 意图在推进、或目标已达成时，本轮才可以什么都不做。**" +
-		renderPlannerTodos(opts.Todos.List())
+	input := lead + situational + lang.T("\n\n据上面的态势，判定目标。目标已【真正达成】（已拿到目标成果/已确认目标漏洞）时用 prove_goal 逐个标记。**硬底线：只要目标尚未达成、且当前没有任何 open 或 running 意图（frontier_open=0 且 running_intents 为空），本轮要么产出至少一个本质不同、尚未覆盖的新意图，要么（方向确已穷尽时）调 declare_exhausted 结束任务——不要换措辞重派旧方向。仅当已有 open/running 意图在推进、或目标已达成时，本轮才可以什么都不做。**", `
+
+Judge the goals from the situation above. When a goal is [really achieved] (the goal result obtained / the goal vulnerability confirmed), mark it with prove_goal one by one. **Hard floor: whenever a goal is not met and there is no open or running intent (frontier_open=0 and running_intents is empty), this round must either produce at least one new, substantively different, uncovered intent, or (when the directions are truly exhausted) call declare_exhausted to end the task; never re-dispatch an old direction in new words. Only when open/running intents are making progress, or the goal is met, may this round do nothing.**`) +
+		renderPlannerTodos(lang, opts.Todos.List())
 	// MaxDuration 现在会在墙钟到点打断在跑工具并就地进收尾(在活 ctx 上),单轮卡死不再
 	// 绕过收尾,无需外部硬 ctx 兜底。ctx 只承载 pause / kill / shutdown。
 	_, _, err = captureRun(ctx, opts, input,

@@ -1123,6 +1123,9 @@ export interface LLMPoolStatus {
 }
 
 // ---- Agents ----
+// 提示词语言:zh=中文(默认),en=English。每种语言各有独立的提示词版本与收尾词。
+export type PromptLang = "zh" | "en";
+
 export interface Agent {
   id: string;
   key: string; // 内置为 goals/planner/mainagent/worker；自定义为用户自定 key
@@ -1140,6 +1143,7 @@ export interface Agent {
   trigger_run_mode?: "serial" | "parallel"; // 串行排队 / 每次触发各自并发一个会话
   trigger_merge_mode?: "by_task" | "all" | "none"; // 仅 serial：同任务合并 / 全部合并 / 不合并
   trigger_max_parallel?: number; // 仅 parallel：每 agent 并发上限；0=不限
+  prompt_lang?: PromptLang; // 运行时使用的提示词语言
   // 绑定数量(仅列表接口返回)：可见 MCP / 可见 Skill / 绑定工具
   mcp_count?: number;
   skill_count?: number;
@@ -1168,6 +1172,9 @@ export interface AgentDetail {
   visibility: { mcp: number[]; skill: string[] };
   // 可绑定的 LLM 配置候选(供「默认模型」下拉)；当前绑定见 agent.llm_profile_id
   llm_profiles?: { id: number; name: string; model: string; is_default: boolean }[];
+  prompt_lang?: PromptLang; // 运行时使用的语言
+  lang?: PromptLang; // 本次返回的提示词/版本/收尾词所属语言
+  prompt_langs_with_default?: PromptLang[]; // 有内置默认提示词的语言
   wrapup_prompt?: string; // 已保存的收尾提示词(空=用内置默认)
   wrapup_default?: string; // 内置默认收尾提示词(占位/恢复默认)
   wrapup_max_turns?: number; // 已保存的收尾轮数(0=用内置默认)

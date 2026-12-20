@@ -115,14 +115,14 @@ var stagnationViewers = map[string]bool{"planner": true, "human": true, "orchest
 // stagnationOverview builds the graph-overview "stagnation" block, or nil when
 // nothing stagnates. The instruction ships with the data so the planner prompt
 // needs no extra explanation.
-func stagnationOverview(done, findings []*db.Node) map[string]any {
+func stagnationOverview(lang Lang, done, findings []*db.Node) map[string]any {
 	stale := detectStagnation(done, findings)
 	if len(stale) == 0 {
 		return nil
 	}
 	return map[string]any{
 		"directions": stale,
-		"instruction": "以下方向已被反复派发（repeats 次，since=首次尝试的意图 id），且自首次尝试以来没有产出任何 finding。" +
-			"不要再换措辞重派同一方向：要么开一个本质不同的新方向，要么基于现有证据判定目标/声明穷尽。",
+		"instruction": lang.T("以下方向已被反复派发（repeats 次，since=首次尝试的意图 id），且自首次尝试以来没有产出任何 finding。", "The directions below have been dispatched repeatedly (repeats times, since = id of the first intent that tried it) and have produced no finding since the first attempt. ") +
+			lang.T("不要再换措辞重派同一方向：要么开一个本质不同的新方向，要么基于现有证据判定目标/声明穷尽。", "Do not re-dispatch the same direction in new words: either open a substantively different new direction, or judge the goals / declare exhaustion from the existing evidence."),
 	}
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/Autumn-27/artex/agent"
 	"strings"
 	"testing"
 )
@@ -79,7 +80,7 @@ func TestFinalTriggerMessageSingleFirePrependsHeaderOnce(t *testing.T) {
 }
 
 func TestTaskContextHeaderEmptyForIntervalFire(t *testing.T) {
-	if h := taskContextHeader(0, "", ""); h != "" {
+	if h := taskContextHeader(agent.LangZH, 0, "", ""); h != "" {
 		t.Fatalf("interval/none trigger (no task) must produce no header, got %q", h)
 	}
 	// An interval fire's message must pass through untouched.
@@ -91,7 +92,7 @@ func TestTaskContextHeaderEmptyForIntervalFire(t *testing.T) {
 
 func TestTaskContextHeaderTruncatesLongGoal(t *testing.T) {
 	huge := strings.Repeat("很", 5000)
-	h := taskContextHeader(72, "d", huge)
+	h := taskContextHeader(agent.LangZH, 72, "d", huge)
 	if len([]rune(h)) > 800 { // 200 desc + 500 goal + 截断标记/装饰，远小于 5000
 		t.Fatalf("header should be bounded even for a huge goal, got %d runes", len([]rune(h)))
 	}

@@ -7,10 +7,11 @@ import (
 )
 
 // PromptOverride, if set, returns the stored system-prompt template for an agent
-// key and whether one exists. The server wires it to the PG agent_prompts table.
-// When nil or no override exists, agents use their built-in default prompt — so
+// key in a language and whether one exists. The server wires it to the PG
+// agent_prompts table (one version history per language). When nil or no override
+// exists, agents use their built-in default prompt for that language — so
 // behavior is identical until a user edits a prompt in the UI.
-var PromptOverride func(agentKey string) (string, bool)
+var PromptOverride func(agentKey string, lang Lang) (string, bool)
 
 // Prompt-variable structs — fields mirror each agent's catalog (docs §5a) so a
 // user template referencing a catalog variable renders; referencing anything else
@@ -35,10 +36,18 @@ func nowStr() string { return time.Now().Format("2006-01-02 15:04:05 MST") }
 // default template, then to the raw default string — an agent never starts with a
 // half-rendered prompt. Callers append the code-owned tail (trafficTool / 中间产物
 // 输出规约) AFTER this, so those can't be edited away via the DB body.
-func renderSystem(agentKey, def string, vars any) string {
+//
+// lang selects both the stored template and the code default: def is the zh
+// default; an en run uses the agent's en default when one exists (else def).
+func renderSystem(lang Lang, agentKey, def string, vars any) string {
+	if lang == LangEN {
+		if en, ok := builtinPromptsEN()[agentKey]; ok {
+			def = en
+		}
+	}
 	tmpl := def
 	if PromptOverride != nil {
-		if t, ok := PromptOverride(agentKey); ok && t != "" {
+		if t, ok := PromptOverride(agentKey, lang); ok && t != "" {
 			tmpl = t
 		}
 	}

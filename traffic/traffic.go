@@ -31,6 +31,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/promptlang"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
@@ -131,6 +132,8 @@ const (
 // TrafficSearchDescription is persisted into the tool catalog for new and
 // upgraded installations. Keep it in the traffic package so the runtime tool
 // and the catalog migration cannot drift apart.
+const TrafficSearchDescriptionEN = "Query the target traffic captured by the recording proxy (host is required; a bare host, host:port or a full URL is accepted, optionally filtered further by URL substring or body keyword). When a port is given, only that service's traffic is returned, so different ports of the same IP are not mixed up. body_contains does a full-text search over captured request/response headers and bodies, supporting any substring and non-ASCII text (at least 3 characters). Returns only a very light index (id/method/url/status/resp_len) without response content; when results are non-empty you must verify each request/response with traffic_get, then pass the IDs that really support the current vulnerability to bind_finding_traffic. By default only 3 items are returned, at most 10 per page; page through with page when there are many."
+
 const TrafficSearchDescription = "查询记录代理已抓取的目标流量（必须指定 host；支持裸主机、主机:端口或完整 URL，可再按 URL 子串或正文关键词过滤）。指定端口时只返回该服务的流量，避免同一 IP 的不同端口串包。body_contains 会在已抓取的请求/响应头与正文中做全文搜索，支持任意子串和中文（至少 3 个字符）。仅返回极轻量索引(id/method/url/status/resp_len)，不含响应内容；结果非空后必须用 traffic_get 逐条核实请求/响应，再把确实支持当前漏洞的 ID 交给 bind_finding_traffic。默认只返回 3 条、每页最多 10 条；结果多时用 page 翻页。"
 
 // Traffic runs the recording proxy and owns the file tree + index.
@@ -2069,7 +2072,10 @@ func normalizeSearchHost(raw string) (host, port string, err error) {
 
 // Tools exposes traffic lookup to work agents so they query already-captured
 // traffic instead of re-curling the same resource (token + dedup win).
-func (t *Traffic) Tools() []actool.CoreTool {
+func (t *Traffic) Tools() []actool.CoreTool { return t.ToolsLang(promptlang.ZH) }
+
+// ToolsLang builds the traffic tools with descriptions and returned text in l.
+func (t *Traffic) ToolsLang(l promptlang.Lang) []actool.CoreTool {
 	allow := func(context.Context, json.RawMessage, permission.Context) permission.Decision {
 		return permission.Allowed()
 	}
@@ -2077,15 +2083,15 @@ func (t *Traffic) Tools() []actool.CoreTool {
 
 	search := actool.Build(actool.Spec{
 		Name:        "traffic_search",
-		Description: TrafficSearchDescription,
+		Description: l.T(TrafficSearchDescription, TrafficSearchDescriptionEN),
 		Schema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"host":          map[string]any{"type": "string", "description": "按主机过滤（必填；如 '107.172.96.177'、'107.172.96.177:8082' 或 'http://107.172.96.177:8082/path'）"},
-				"contains":      map[string]any{"type": "string", "description": "URL 子串过滤（可选，如 'api' / 'login'）"},
-				"body_contains": map[string]any{"type": "string", "description": "正文全文搜索（可选，至少 3 个字符），匹配请求/响应的头与正文，如 'password' / 'root:x:0' / '内网测试'"},
-				"limit":         map[string]any{"type": "integer", "description": "每页条数，默认 3，最大 10"},
-				"page":          map[string]any{"type": "integer", "description": "页码，从 0 开始，默认 0（按 ts 倒序分页）"},
+				"host":          map[string]any{"type": "string", "description": l.T("按主机过滤（必填；如 '107.172.96.177'、'107.172.96.177:8082' 或 'http://107.172.96.177:8082/path'）", "filter by host (required; e.g. '107.172.96.177', '107.172.96.177:8082' or 'http://107.172.96.177:8082/path')")},
+				"contains":      map[string]any{"type": "string", "description": l.T("URL 子串过滤（可选，如 'api' / 'login'）", "URL substring filter (optional, e.g. 'api' / 'login')")},
+				"body_contains": map[string]any{"type": "string", "description": l.T("正文全文搜索（可选，至少 3 个字符），匹配请求/响应的头与正文，如 'password' / 'root:x:0' / '内网测试'", "full-text body search (optional, at least 3 characters), matching request/response headers and bodies, e.g. 'password' / 'root:x:0' / 'internal test'")},
+				"limit":         map[string]any{"type": "integer", "description": l.T("每页条数，默认 3，最大 10", "items per page, default 3, max 10")},
+				"page":          map[string]any{"type": "integer", "description": l.T("页码，从 0 开始，默认 0（按 ts 倒序分页）", "page number, starting at 0, default 0 (paged by ts descending)")},
 			},
 			"required": []any{"host"},
 		},
@@ -2100,14 +2106,14 @@ func (t *Traffic) Tools() []actool.CoreTool {
 			}
 			_ = json.Unmarshal(in, &a)
 			if strings.TrimSpace(a.Host) == "" {
-				return actool.Errorf("host 为必填参数：请指定裸主机、主机:端口或完整 URL，避免全库扫描。"), nil
+				return actool.Errorf(l.T("host 为必填参数：请指定裸主机、主机:端口或完整 URL，避免全库扫描。", "host is required: give a bare host, host:port or a full URL, to avoid scanning the whole store.")), nil
 			}
 			rows, err := t.query(a.Host, a.Contains, a.BodyContains, a.Page, a.Limit)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			if len(rows) == 0 {
-				return actool.Text("无匹配流量。"), nil
+				return actool.Text(l.T("无匹配流量。", "No matching traffic.")), nil
 			}
 			// 精简为最小索引：仅保留定位所需字段 + 响应码/长度，不带任何响应内容。
 			type liteRow struct {
@@ -2128,10 +2134,10 @@ func (t *Traffic) Tools() []actool.CoreTool {
 
 	get := actool.Build(actool.Spec{
 		Name:        "traffic_get",
-		Description: "按 id 取一条已抓流量的请求/响应原文（过大会截断）。配合 traffic_search 用，避免重复 curl。",
+		Description: l.T("按 id 取一条已抓流量的请求/响应原文（过大会截断）。配合 traffic_search 用，避免重复 curl。", "Get the raw request/response of one captured traffic record by id (truncated when too large). Use it with traffic_search to avoid curling again."),
 		Schema: map[string]any{
 			"type":       "object",
-			"properties": map[string]any{"id": map[string]any{"type": "string", "description": "traffic_search 返回的 id"}},
+			"properties": map[string]any{"id": map[string]any{"type": "string", "description": l.T("traffic_search 返回的 id", "id returned by traffic_search")}},
 			"required":   []any{"id"},
 		},
 		ReadOnly:    ro,
@@ -2143,19 +2149,19 @@ func (t *Traffic) Tools() []actool.CoreTool {
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
-			return actool.Text("=== REQUEST ===\n" + clip(req, 2500) + "\n\n=== RESPONSE ===\n" + clip(resp, 4000)), nil
+			return actool.Text("=== REQUEST ===\n" + clipLang(l, req, 2500) + "\n\n=== RESPONSE ===\n" + clipLang(l, resp, 4000)), nil
 		},
 	})
 
 	blob := actool.Build(actool.Spec{
 		Name:        "traffic_blob",
-		Description: "分段读取超大请求/响应体的原文。traffic_get 里显示为 '…[truncated] @blob sha256:<hash>' 的部分即存放于此，把该 hash 传进来即可取完整内容。单次最多返回 8KB，用 offset 继续往后读（返回结果会给出总长度）。适合翻阅备份文件、源码泄露、大 JSON 导出等超过内联阈值的响应。",
+		Description: l.T("分段读取超大请求/响应体的原文。traffic_get 里显示为 '…[truncated] @blob sha256:<hash>' 的部分即存放于此，把该 hash 传进来即可取完整内容。单次最多返回 8KB，用 offset 继续往后读（返回结果会给出总长度）。适合翻阅备份文件、源码泄露、大 JSON 导出等超过内联阈值的响应。", "Read the raw text of an oversized request/response body in segments. The parts shown in traffic_get as '…[truncated] @blob sha256:<hash>' are stored here; pass that hash to get the full content. At most 8KB per call; continue with offset (the result gives the total length). Suited to browsing backup files, source leaks, large JSON exports and other responses above the inline threshold."),
 		Schema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"hash":   map[string]any{"type": "string", "description": "traffic_get 中 @blob sha256: 后面的 64 位十六进制值"},
-				"offset": map[string]any{"type": "integer", "description": "起始字节偏移，默认 0"},
-				"length": map[string]any{"type": "integer", "description": "本次读取字节数，默认且最大 8192"},
+				"hash":   map[string]any{"type": "string", "description": l.T("traffic_get 中 @blob sha256: 后面的 64 位十六进制值", "the 64-digit hex value after @blob sha256: in traffic_get")},
+				"offset": map[string]any{"type": "integer", "description": l.T("起始字节偏移，默认 0", "start byte offset, default 0")},
+				"length": map[string]any{"type": "integer", "description": l.T("本次读取字节数，默认且最大 8192", "bytes to read this time, default and max 8192")},
 			},
 			"required": []any{"hash"},
 		},
@@ -2176,11 +2182,13 @@ func (t *Traffic) Tools() []actool.CoreTool {
 				return actool.Errorf(err.Error()), nil
 			}
 			if len(data) == 0 {
-				return actool.Text(fmt.Sprintf("偏移 %d 已超出内容长度（总长 %d 字节）。", a.Offset, total)), nil
+				return actool.Text(fmt.Sprintf(l.T("偏移 %d 已超出内容长度（总长 %d 字节）。", "offset %d is beyond the content length (total %d bytes)."), a.Offset, total)), nil
 			}
-			head := fmt.Sprintf("[offset=%d 本次=%d 总长=%d]\n", a.Offset, len(data), total)
+			head := fmt.Sprintf(l.T("[offset=%d 本次=%d 总长=%d]\n", `[offset=%d this=%d total=%d]
+`), a.Offset, len(data), total)
 			if isBinaryBody("", data) {
-				return actool.Text(head + "二进制内容，以十六进制展示前 512 字节：\n" + hex.EncodeToString(clipBytes(data, 512))), nil
+				return actool.Text(head + l.T("二进制内容，以十六进制展示前 512 字节：\n", `binary content, first 512 bytes shown as hex:
+`) + hex.EncodeToString(clipBytes(data, 512))), nil
 			}
 			return actool.Text(head + truncateUTF8(data, len(data))), nil
 		},
@@ -2194,9 +2202,15 @@ func (t *Traffic) Tools() []actool.CoreTool {
 // over the nil receiver but are never invoked on this instance, so it is safe.
 func SeedToolMetas() []actool.CoreTool { return (&Traffic{}).Tools() }
 
-func clip(s string, max int) string {
+// SeedToolMetasLang is SeedToolMetas with descriptions/schemas in l.
+func SeedToolMetasLang(l promptlang.Lang) []actool.CoreTool { return (&Traffic{}).ToolsLang(l) }
+
+func clip(s string, max int) string { return clipLang(promptlang.ZH, s, max) }
+
+func clipLang(l promptlang.Lang, s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	return s[:max] + fmt.Sprintf("\n... [截断，共 %d 字节；完整在流量文件树] ...", len(s))
+	return s[:max] + fmt.Sprintf(l.T("\n... [截断，共 %d 字节；完整在流量文件树] ...", `
+... [truncated, %d bytes in total; full content in the traffic file tree] ...`), len(s))
 }

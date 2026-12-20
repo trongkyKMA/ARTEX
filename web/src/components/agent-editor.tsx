@@ -27,7 +27,20 @@ import { Markdown } from "@/components/markdown";
 import { api } from "@/lib/api";
 import { displayToolDescription } from "@/lib/tool-translations";
 import { cn } from "@/lib/utils";
-import type { Agent, AgentDetail, AgentTrigger, MCPServer, PromptVar, PromptVersion, Settings, SkillItem, Tool } from "@/lib/types";
+import type {
+  Agent,
+  AgentDetail,
+  AgentTrigger,
+  MCPServer,
+  PromptLang,
+  PromptVar,
+  PromptVersion,
+  Settings,
+  SkillItem,
+  Tool,
+} from "@/lib/types";
+
+const LANG_LABEL: Record<PromptLang, string> = { zh: "中文", en: "English" };
 
 // Traffic tools are host tools gated by the global 流量捕获 switch: bindable, but
 // only usable when capture is on. Keep this list in sync with traffic.SeedToolMetas.
@@ -69,6 +82,11 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   const [ttTurns, setTtTurns] = React.useState("0");
   const [ttTurnsDefault, setTtTurnsDefault] = React.useState(5);
   const [settings, setSettings] = React.useState<Settings | null>(null);
+  // editLang: the language whose prompt / versions / wrap-ups are shown and saved.
+  // null until the first load, which opens the agent's run language.
+  const [editLang, setEditLang] = React.useState<PromptLang | null>(null);
+  const [runLang, setRunLang] = React.useState<PromptLang>("zh");
+  const [langsWithDefault, setLangsWithDefault] = React.useState<PromptLang[]>([]);
 
   React.useEffect(() => {
     api.mcpServers().then(setMcp).catch(() => {});
@@ -82,9 +100,12 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
 
   const reload = React.useCallback(() => {
     api
-      .getAgent(agentKey)
+      .getAgent(agentKey, editLang ?? undefined)
       .then((d) => {
         setDetail(d);
+        setRunLang(d.prompt_lang ?? d.agent?.prompt_lang ?? "zh");
+        if (!editLang) setEditLang(d.lang ?? "zh");
+        setLangsWithDefault(d.prompt_langs_with_default ?? []);
         setPrompt(d.prompt ?? "");
         setVariables(d.variables ?? []);
         setVersions(d.versions ?? []);
@@ -108,14 +129,36 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       })
       .catch(() => setDetail(null))
       .finally(() => setLoaded(true));
-  }, [agentKey]);
+  }, [agentKey, editLang]);
   React.useEffect(() => {
     reload();
   }, [reload]);
 
+  const lang: PromptLang = editLang ?? runLang;
+  async function changeRunLang(next: PromptLang) {
+    try {
+      await api.setAgentPromptLang(agentKey, next);
+      setRunLang(next);
+      toast.success(`${agentKey} now runs in ${LANG_LABEL[next]} (from its next run)`);
+      if (editLang !== next) setEditLang(next);
+      else reload();
+      onSaved?.();
+    } catch (e) {
+      toast.error(`Switch failed: ${(e as Error).message}`);
+    }
+  }
+  async function applyRunLangToAll() {
+    try {
+      const r = await api.setAllAgentsPromptLang(runLang);
+      toast.success(`${r.agents} agents now run in ${LANG_LABEL[runLang]} (from their next run)`);
+      onSaved?.();
+    } catch (e) {
+      toast.error(`Switch failed: ${(e as Error).message}`);
+    }
+  }
   async function doPreview() {
     try {
-      const r = await api.previewAgentPrompt(agentKey, prompt);
+      const r = await api.previewAgentPrompt(agentKey, prompt, undefined, lang);
       setPreview(r.error ? "Render error: " + r.error : r.rendered);
     } catch (e) {
       setPreview("Preview failed: " + (e as Error).message);
@@ -123,7 +166,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   }
   async function savePrompt() {
     try {
-      const r = await api.saveAgentPrompt(agentKey, prompt);
+      const r = await api.saveAgentPrompt(agentKey, prompt, "", lang);
       toast.success(`Saved as version v${r.version}`);
       reload();
       onSaved?.();
@@ -133,7 +176,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   }
   async function resetPrompt() {
     try {
-      const r = await api.resetAgentPrompt(agentKey);
+      const r = await api.resetAgentPrompt(agentKey, lang);
       toast.success(`Restored built-in default (v${r.version})`);
       reload();
     } catch (e) {
@@ -143,7 +186,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   async function saveWrapup() {
     try {
       const turns = Math.max(0, Math.floor(Number(wrapupTurns) || 0));
-      await api.saveAgentWrapup(agentKey, wrapup, turns);
+      await api.saveAgentWrapup(agentKey, wrapup, turns, lang);
       toast.success(wrapup.trim() || turns > 0 ? "Wrap-up config saved (takes effect next run)" : "Cleared; the built-in default will be used");
       reload();
     } catch (e) {
@@ -152,7 +195,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   }
   async function resetWrapup() {
     try {
-      await api.resetAgentWrapup(agentKey);
+      await api.resetAgentWrapup(agentKey, lang);
       toast.success("Restored built-in default");
       reload();
     } catch (e) {
@@ -162,7 +205,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   async function saveTaskTimeoutWrapup() {
     try {
       const turns = Math.max(0, Math.floor(Number(ttTurns) || 0));
-      await api.saveAgentTaskTimeoutWrapup(agentKey, ttWrapup, turns);
+      await api.saveAgentTaskTimeoutWrapup(agentKey, ttWrapup, turns, lang);
       toast.success("Task-timeout wrap-up config saved (takes effect next run)");
       reload();
     } catch (e) {
@@ -171,7 +214,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   }
   async function resetTaskTimeoutWrapup() {
     try {
-      await api.resetAgentTaskTimeoutWrapup(agentKey);
+      await api.resetAgentTaskTimeoutWrapup(agentKey, lang);
       toast.success("Restored built-in default");
       reload();
     } catch (e) {
@@ -282,6 +325,14 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       {/* 配置 + 提示词 */}
       <TabsContent value="prompt" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
         <div className="grid gap-4">
+          <PromptLangBar
+            runLang={runLang}
+            editLang={lang}
+            langsWithDefault={langsWithDefault}
+            onRunLang={changeRunLang}
+            onEditLang={setEditLang}
+            onApplyAll={applyRunLangToAll}
+          />
           {(showLLM || showConfig || showWebSearch || showInteractiveShell) && (
             <div className="grid gap-3 rounded-md border p-3">
               {showLLM && (
@@ -503,6 +554,14 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       {/* 收尾提示词 */}
       <TabsContent value="wrapup" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
         <div className="grid gap-3">
+          <PromptLangBar
+            runLang={runLang}
+            editLang={lang}
+            langsWithDefault={langsWithDefault}
+            onRunLang={changeRunLang}
+            onEditLang={setEditLang}
+            onApplyAll={applyRunLangToAll}
+          />
           <p className="text-muted-foreground text-xs leading-relaxed">
             When this Agent is terminated due to <b>timeout</b> or <b>exhausted steps</b>, the system injects this "wrap-up prompt" and runs one wrap-up round:
             it first writes back identified-but-unsaved content, then outputs a one-line summary (to avoid an unfinished ending). Leave empty to use the built-in default.
@@ -1154,6 +1213,74 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
             </Button>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+// PromptLangBar picks the language the agent RUNS in (prompt, tool text and the
+// messages agents exchange) and, separately, the language being EDITED, so the
+// other language's prompt can be prepared before switching. Both languages' prompts
+// are kept; switching never deletes either.
+function PromptLangBar({
+  runLang,
+  editLang,
+  langsWithDefault,
+  onRunLang,
+  onEditLang,
+  onApplyAll,
+}: {
+  runLang: PromptLang;
+  editLang: PromptLang;
+  langsWithDefault: PromptLang[];
+  onRunLang: (l: PromptLang) => void;
+  onEditLang: (l: PromptLang) => void;
+  onApplyAll: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border p-3">
+      <div className="flex items-center gap-2">
+        <Label htmlFor="run-lang" className="text-xs">
+          Run language
+        </Label>
+        <Select value={runLang} onValueChange={(v) => onRunLang(v as PromptLang)}>
+          <SelectTrigger id="run-lang" className="h-8 w-32">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="zh">{LANG_LABEL.zh}</SelectItem>
+            <SelectItem value="en">{LANG_LABEL.en}</SelectItem>
+          </SelectContent>
+        </Select>
+        <Button variant="outline" size="sm" onClick={onApplyAll}>
+          Apply to all agents
+        </Button>
+      </div>
+      <div className="flex items-center gap-2">
+        <Label className="text-xs">Editing</Label>
+        <div className="flex rounded-md border p-0.5">
+          {(["zh", "en"] as PromptLang[]).map((l) => (
+            <button
+              key={l}
+              type="button"
+              onClick={() => onEditLang(l)}
+              className={cn(
+                "rounded px-2 py-0.5 text-xs",
+                editLang === l ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted",
+              )}
+            >
+              {LANG_LABEL[l]}
+            </button>
+          ))}
+        </div>
+        {editLang !== runLang && (
+          <Badge variant="outline" className="px-1.5 py-0">
+            Not the run language
+          </Badge>
+        )}
+        {!langsWithDefault.includes(editLang) && (
+          <span className="text-muted-foreground text-xs">No built-in default in {LANG_LABEL[editLang]}</span>
+        )}
       </div>
     </div>
   );

@@ -105,6 +105,7 @@ import type {
   UsageStats,
   WorkspaceFile,
   WorkspaceListing,
+  PromptLang,
 } from "@/lib/types";
 
 function getToken(): string | null {
@@ -211,6 +212,8 @@ const del = <T>(p: string, body?: unknown) =>
 
 // Go serializes nil slices as JSON null — coerce to [].
 const arr = <T>(x: T[] | null | undefined): T[] => x ?? [];
+// langQ is the ?lang= query of the agent prompt endpoints; omitted = the agent's run language.
+const langQ = (lang?: PromptLang) => (lang ? `?lang=${lang}` : "");
 const tq = (task?: string, sep: "?" | "&" = "?") => (task ? `${sep}task=${encodeURIComponent(task)}` : "");
 
 // findingFilterParams 把发现页的筛选条件序列化成 query string。列表 / 分组 /
@@ -1008,7 +1011,13 @@ export const api = {
 
   // ---- agents ----
   agents: () => get<{ agents: Agent[] }>("/agents").then((r) => arr(r.agents)),
-  getAgent: (key: string) => get<AgentDetail>(`/agents/${key}`),
+  // lang 省略 = 该 agent 当前运行语言;每种语言各有提示词版本与收尾词
+  getAgent: (key: string, lang?: PromptLang) => get<AgentDetail>(`/agents/${key}${langQ(lang)}`),
+  // 切换 agent 运行时使用的提示词语言(zh/en);两种语言的提示词都保留
+  setAgentPromptLang: (key: string, lang: PromptLang) =>
+    put<{ ok: boolean; lang: PromptLang }>(`/agents/${key}/prompt-lang`, { lang }),
+  setAllAgentsPromptLang: (lang: PromptLang) =>
+    put<{ ok: boolean; lang: PromptLang; agents: number }>(`/agents/prompt-lang`, { lang }),
   createAgent: (key: string, name: string, description = "") => post<Agent>("/agents", { key, name, description }),
   updateAgent: (key: string, name: string, description = "") =>
     patch<{ ok: boolean }>(`/agents/${key}`, { name, description }),
@@ -1046,21 +1055,25 @@ export const api = {
   sendConversationMessage: (id: number, message: string, attachments?: ChatAttachment[]) =>
     post<{ status: string }>(`/conversations/${id}/messages`, { message, attachments }),
   stopConversation: (id: number) => post<{ status: string }>(`/conversations/${id}/stop`, {}),
-  saveAgentPrompt: (key: string, template: string, note = "") =>
-    put<{ version: number }>(`/agents/${key}/prompt`, { template, note }),
-  resetAgentPrompt: (key: string) => post<{ version: number }>(`/agents/${key}/prompt/reset`, {}),
+  saveAgentPrompt: (key: string, template: string, note = "", lang?: PromptLang) =>
+    put<{ version: number }>(`/agents/${key}/prompt${langQ(lang)}`, { template, note }),
+  resetAgentPrompt: (key: string, lang?: PromptLang) =>
+    post<{ version: number }>(`/agents/${key}/prompt/reset${langQ(lang)}`, {}),
   // 收尾提示词(超时/步数耗尽的 settlement 提示);prompt 空串=清除覆盖、用内置默认;
   // max_turns 省略则不动、传 0=用内置默认轮数
-  saveAgentWrapup: (key: string, prompt: string, maxTurns?: number) =>
-    put<{ ok: boolean }>(`/agents/${key}/wrapup`, { prompt, max_turns: maxTurns }),
-  resetAgentWrapup: (key: string) =>
-    post<{ ok: boolean; wrapup_default: string; wrapup_max_turns_default: number }>(`/agents/${key}/wrapup/reset`, {}),
+  saveAgentWrapup: (key: string, prompt: string, maxTurns?: number, lang?: PromptLang) =>
+    put<{ ok: boolean }>(`/agents/${key}/wrapup${langQ(lang)}`, { prompt, max_turns: maxTurns }),
+  resetAgentWrapup: (key: string, lang?: PromptLang) =>
+    post<{ ok: boolean; wrapup_default: string; wrapup_max_turns_default: number }>(
+      `/agents/${key}/wrapup/reset${langQ(lang)}`,
+      {},
+    ),
   // 任务级超时收尾词(仅 worker/planner);prompt 空=清除、用内置默认
-  saveAgentTaskTimeoutWrapup: (key: string, prompt: string, maxTurns?: number) =>
-    put<{ ok: boolean }>(`/agents/${key}/wrapup/task-timeout`, { prompt, max_turns: maxTurns }),
-  resetAgentTaskTimeoutWrapup: (key: string) =>
+  saveAgentTaskTimeoutWrapup: (key: string, prompt: string, maxTurns?: number, lang?: PromptLang) =>
+    put<{ ok: boolean }>(`/agents/${key}/wrapup/task-timeout${langQ(lang)}`, { prompt, max_turns: maxTurns }),
+  resetAgentTaskTimeoutWrapup: (key: string, lang?: PromptLang) =>
     post<{ ok: boolean; task_timeout_wrapup_default: string; task_timeout_wrapup_max_turns_default: number }>(
-      `/agents/${key}/wrapup/task-timeout/reset`,
+      `/agents/${key}/wrapup/task-timeout/reset${langQ(lang)}`,
       {},
     ),
   // P3 triggers (仅自定义 agent)
@@ -1084,12 +1097,12 @@ export const api = {
       trigger_max_parallel?: number;
     },
   ) => put<{ ok: boolean }>(`/agents/${key}/config`, patch),
-  agentPromptVersions: (key: string) =>
-    get<{ versions: PromptVersion[] }>(`/agents/${key}/prompts`).then((r) => arr(r.versions)),
+  agentPromptVersions: (key: string, lang?: PromptLang) =>
+    get<{ versions: PromptVersion[] }>(`/agents/${key}/prompts${langQ(lang)}`).then((r) => arr(r.versions)),
   agentVariables: (key: string) =>
     get<{ variables: PromptVar[] }>(`/agents/${key}/variables`).then((r) => arr(r.variables)),
-  previewAgentPrompt: (key: string, template: string, sample?: Record<string, string>) =>
-    post<{ rendered: string; error?: string }>(`/agents/${key}/prompt/preview`, { template, sample }),
+  previewAgentPrompt: (key: string, template: string, sample?: Record<string, string>, lang?: PromptLang) =>
+    post<{ rendered: string; error?: string }>(`/agents/${key}/prompt/preview${langQ(lang)}`, { template, sample }),
   getAgentVisibility: (key: string) => get<{ mcp: number[]; skill: string[] }>(`/agents/${key}/visibility`),
   setAgentVisibility: (key: string, mcp: number[], skill: string[]) =>
     put<{ ok: boolean }>(`/agents/${key}/visibility`, { mcp, skill }),

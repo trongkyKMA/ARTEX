@@ -11,6 +11,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/promptlang"
 	"github.com/Autumn-27/artex/traffic"
 	"github.com/Autumn-27/norma/skill"
 	actool "github.com/Autumn-27/norma/tool"
@@ -23,7 +24,7 @@ import (
 // hostTools, if set, returns runtime host tools (currently the traffic tools when
 // capture is on) to add to EVERY agent's base list — the DB tools table then
 // filters them per-agent binding. Empty/nil → no host tools this run (capture off).
-func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.CoreTool, map[string][]string)) {
+func wireAgentAugment(pg *db.DB, skillDir string, hostTools func(lang agent.Lang) ([]actool.CoreTool, map[string][]string)) {
 	// Skill-specific prompt hints (agent.skillGuidance) apply only when the skill is
 	// enabled for that agent AND installed, the same two things the Skill tool needs.
 	agent.SkillVisible = func(agentKey, skillName string) bool {
@@ -164,7 +165,7 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 		// tools flagged deferred contribute their names to the deferred wiring so
 		// their schema is withheld (SearchExtraTools/ExecuteExtraTool), same as MCP.
 		if hostTools != nil {
-			ht, deferredBinds := hostTools()
+			ht, deferredBinds := hostTools(agent.LangFrom(ctx))
 			extra = append(extra, ht...)
 			for name, boundAgents := range deferredBinds {
 				if !contains(boundAgents, a.Key) {
@@ -219,6 +220,22 @@ func seedPrompts(pg *db.DB) {
 	}
 }
 
+// seedPromptsEN writes each agent's English default body into its en version
+// history, first-insert only, like seedPrompts does for zh. Agents created later
+// (reporter, retester) are covered because it runs after their seeding. The zh
+// history and the agent's selected language are never touched.
+func seedPromptsEN(pg *db.DB) {
+	for key, tmpl := range agent.BuiltinPromptSeedsLang(agent.LangEN) {
+		a, err := pg.GetAgentByKey(key)
+		if err != nil || a == nil {
+			continue // optional agents (reporter/retester) may have been deleted
+		}
+		if err := pg.SeedPromptIfEmptyLang(a.ID, string(agent.LangEN), tmpl); err != nil {
+			log.Printf("[prompts] seed %s (en) failed: %v", key, err)
+		}
+	}
+}
+
 // wireTools seeds the built-in tool catalog (idempotent, first-insert only so page
 // edits survive restart) and wires the DB tools table into the agent runtime: at
 // tool-assembly time each built-in tool is filtered by its agent binding / enabled
@@ -236,6 +253,7 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 			log.Printf("[tools] seed %s failed: %v", s.Key, err)
 		}
 	}
+	registerToolTextEN()
 	// Seed the traffic host tools so they're bindable per-agent like built-ins.
 	// Default binding = worker (preserves prior behavior). Their runtime availability
 	// is still gated by the global capture switch (hostTools() returns them only when
@@ -250,6 +268,7 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 	// bashInteractiveShellNote is appended to Bash's description ONLY for agents whose
 	// interactive_shell is on, so Bash points at shell_open for interactive programs
 	// without ever referencing a tool that isn't injected (§14.1/§14.2).
+	const bashInteractiveShellNoteEN = "\n\nFor programs that need [interactive input] (msfconsole / interactive ssh login / REPLs such as mysql, psql, python / password or yes/no prompts / nc reverse shells), do not use Bash (it has no stdin and will hang); open an interactive session with shell_open instead (close it with shell_close when done). One-off, non-interactive commands still use Bash."
 	const bashInteractiveShellNote = "\n\n需要【交互输入】的程序（msfconsole / ssh 交互登录 / mysql、psql、python 等 REPL / 密码或 yes/no 提示 / nc 反弹 shell）不要用 Bash（它没有 stdin、会卡住），改用 shell_open 开交互会话（用完 shell_close）。一次性、非交互命令仍用 Bash。"
 	agent.ToolResolve = func(ctx context.Context, agentKey string, tools []actool.CoreTool) []actool.CoreTool {
 		rows, err := pg.ListTools()
@@ -262,12 +281,22 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 			byKey[t.Key] = t
 		}
 		runInfo := agent.RunInfoFrom(ctx)
+		lang := agent.LangFrom(ctx)
 		resolve := func(t actool.CoreTool, row *db.Tool) actool.CoreTool {
 			var schema map[string]any
 			if len(row.Schema) > 0 {
 				_ = json.Unmarshal(row.Schema, &schema)
 			}
-			return meterTool(agent.DecorateTool(t, row.Description, schema), pg, row.Key, agentKey, runInfo)
+			desc := row.Description
+			if lang == agent.LangEN {
+				// Built-in text that is still the zh default follows the run language;
+				// text a user edited in the tools page is kept as written.
+				if en, ok := promptlang.English(desc); ok {
+					desc = en
+				}
+				schema = promptlang.LocalizeSchema(schema)
+			}
+			return meterTool(agent.DecorateTool(t, desc, schema), pg, row.Key, agentKey, runInfo)
 		}
 		out := tools[:0:0]
 		for _, t := range tools {
@@ -312,7 +341,7 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 			}
 		}
 		if len(shellHints) > 0 {
-			note := "\n\n以下工具已安装在此 bash 环境中，可直接通过 Bash 调用：\n" + strings.Join(shellHints, "\n")
+			note := lang.T("\n\n以下工具已安装在此 bash 环境中，可直接通过 Bash 调用：\n", "\n\nThe following tools are installed in this bash environment and can be called directly through Bash:\n") + strings.Join(shellHints, "\n")
 			for i, t := range out {
 				if t.Name() == "Bash" {
 					out[i] = agent.DecorateTool(t, t.Description()+note, t.InputSchema())
@@ -329,7 +358,7 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 				out = append(out, actool.ShellSessionTools()...)
 				for i, t := range out {
 					if t.Name() == "Bash" {
-						out[i] = agent.DecorateTool(t, t.Description()+bashInteractiveShellNote, t.InputSchema())
+						out[i] = agent.DecorateTool(t, t.Description()+lang.T(bashInteractiveShellNote, bashInteractiveShellNoteEN), t.InputSchema())
 						break
 					}
 				}
@@ -358,6 +387,28 @@ func contains(ss []string, v string) bool {
 // (they only need the AssetStore); the exploration-graph tools refuse with a
 // clear message via ToolSet.needExploration. Binding one of them to a task-less
 // agent in the tools table is therefore a useless tool, not a crash.
+// registerToolTextEN feeds the zh→en dictionary (promptlang) with the built-in
+// tool text that is written per language in code: the domain tools and the
+// traffic tools are built once in zh and once in en, and every differing
+// description pair is registered. Server tools register theirs with
+// promptlang.Dual where they are written.
+func registerToolTextEN() {
+	zh, en := agent.BuiltinToolSeedsLang(agent.LangZH), agent.BuiltinToolSeedsLang(agent.LangEN)
+	for i := range zh {
+		if i < len(en) && zh[i].Key == en[i].Key {
+			promptlang.RegisterPairs(zh[i].Desc, en[i].Desc)
+			promptlang.RegisterPairs(zh[i].Schema, en[i].Schema)
+		}
+	}
+	tz, te := traffic.SeedToolMetasLang(promptlang.ZH), traffic.SeedToolMetasLang(promptlang.EN)
+	for i := range tz {
+		if i < len(te) && tz[i].Name() == te[i].Name() {
+			promptlang.RegisterPairs(tz[i].Description(), te[i].Description())
+			promptlang.RegisterPairs(tz[i].InputSchema(), te[i].InputSchema())
+		}
+	}
+}
+
 func buildDomainReg(as *db.AssetStore) map[string]actool.CoreTool {
 	if as == nil {
 		return nil

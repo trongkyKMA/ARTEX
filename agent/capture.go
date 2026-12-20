@@ -40,7 +40,7 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 	// so a nested run never inherits a parent's guard through ctx.
 	var guard *loopGuard
 	if loopGuardEnabled(ctx) {
-		guard = newLoopGuard()
+		guard = newLoopGuard(LangFrom(ctx))
 	}
 	ctx = withLoopGuard(ctx, guard)
 	ctx, auditTrace := intercept.WithTrace(ctx, input, approvalHistory(s.Messages()))
@@ -93,7 +93,7 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 				rec(activityWithUsage(db.Activity{Kind: "result", Summary: firstLine(sum, 400), Detail: detail}, lastUsage))
 				return finalText, reason, ctx.Err()
 			}
-			rec(activityWithUsage(db.Activity{Kind: "result", IsError: true, Summary: "执行出错: " + err.Error(), Detail: err.Error()}, lastUsage))
+			rec(activityWithUsage(db.Activity{Kind: "result", IsError: true, Summary: tr(ctx, "执行出错: ", "Execution error: ") + err.Error(), Detail: err.Error()}, lastUsage))
 			return finalText, reason, err
 		}
 		switch ev.Kind {
@@ -121,7 +121,7 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 				IsError: ev.ToolResult.IsError, Summary: firstLine(out, 200), Detail: out})
 			if loop := guard.onToolResult(ev.ToolResult.ToolUseID, out, ev.ToolResult.IsError); loop != "" {
 				log.Printf("[loopguard] task=%d intent=%d %s", RunInfoFrom(ctx).TaskID, RunInfoFrom(ctx).IntentID, loop)
-				rec(db.Activity{Kind: "system", Summary: "循环防护：" + loop + "（已提示模型换思路，重复调用将被拒绝）"})
+				rec(db.Activity{Kind: "system", Summary: tr(ctx, "循环防护：", "Loop guard: ") + loop + tr(ctx, "（已提示模型换思路，重复调用将被拒绝）", " (the model was told to change approach; repeated calls will be refused)")})
 			}
 		case harness.KindText:
 			addDelta("text", ev.Text)

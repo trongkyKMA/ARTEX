@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Agent
+
+#### 新增的功能
+
+- **Agent 提示词可在中文与英文之间切换**：Agent 编辑页新增「Run language」（中文 / English）与「Apply to all agents」，并可单独切换「Editing」语言，先准备另一种语言的提示词再切换。两种语言各有独立的提示词版本历史与收尾词，切换只改运行语言、不删除任何一方。切到 English 后，goals / planner / mainagent / worker / reporter / retester 之间流转的全部文字都改为英文：提示词正文、代码追加段（流量、产物规约、操作约束、skill 指引、finding 规则）、内置工具与编排工具的描述和参数说明、工具返回、收尾词、循环守卫与终止原因、规划者实时纠偏、空转提醒、触发器上下文、任务头、CVE 审批写入的约束与意图。工具表里仍是内置中文默认的描述在英文运行时自动换成英文，运维改过的描述保持原样。首次启动为内置 agent 播种英文版默认提示词（仅空时）；没有英文提示词的自定义 agent 切到英文后继续使用其已保存的提示词。默认仍为中文，已有部署行为不变。新增接口 `PUT /api/agents/{key}/prompt-lang`、`PUT /api/agents/prompt-lang`；提示词、版本、预览、收尾词接口支持 `?lang=zh|en`。
+
 ### 流量
 
 #### 修复的问题
