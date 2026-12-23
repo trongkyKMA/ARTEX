@@ -29,19 +29,24 @@ func IsExhaustedReason(reason string) bool { return strings.HasPrefix(reason, ex
 // open, so such tasks never stopped and kept re-issuing reworded directions.
 // Guards (checked server-side, not left to the model):
 //   - no intent may be open or running (nothing left to wait for);
-//   - at least minFinishedIntentsForExhausted intents must have finished.
+//   - at least minFinishedIntentsForExhausted intents must have finished;
+//   - every cut-short intent must be accounted for (closeguard.go).
 //
 // The conclusion is written as a fact so the report / UI shows why the task ended.
 func (t *ToolSet) declareExhausted() actool.CoreTool {
 	return writeTool("declare_exhausted",
 		t.T("【范围内方向已穷尽、结束任务】仅当：目标仍未达成，但你已核对 recent_done / stagnation / 事实，确认范围内所有有价值的方向都已测过（done，或 exhausted/blocked 已按 trace 续派/换打法过）、再派只会是换措辞重复时才调。系统会校验：当前不得有 open/running 意图，且已完成意图数需达到下限；不满足会被拒绝。调用后任务结束，结论作为事实记录。不要用它来“结束本轮”——本轮无新意图直接结束即可。", "[Directions in scope exhausted, end the task] Call only when: the goal is still not met, but you have checked recent_done / stagnation / facts and confirmed that every valuable direction in scope has been tested (done, or exhausted/blocked ones were already continued/changed according to their trace), and any further dispatch would only be a reworded repeat. The system checks: there must be no open/running intent, and the number of finished intents must reach a minimum; otherwise the call is refused. After the call the task ends and the conclusion is recorded as a fact. Do not use it to \"end this round\": a round without new intents simply ends."),
 		obj(map[string]any{
-			"reason":  str(t.T("为什么判定已穷尽：一句话结论", "why the directions are judged exhausted: a one-sentence conclusion")),
-			"covered": str(t.T("已覆盖的方向/资产面清单（简要，逗号分隔）", "list of covered directions/asset surfaces (brief, comma-separated)")),
-			"gaps":    str(t.T("可选：仍未覆盖但因范围/约束/授权不能测的部分，留给人工", "optional: parts still uncovered that cannot be tested because of scope/constraints/authorization, left to a human")),
+			"reason":     str(t.T("为什么判定已穷尽：一句话结论", "why the directions are judged exhausted: a one-sentence conclusion")),
+			"covered":    str(t.T("已覆盖的方向/资产面清单（简要，逗号分隔）", "list of covered directions/asset surfaces (brief, comma-separated)")),
+			"gaps":       str(t.T("可选：仍未覆盖但因范围/约束/授权不能测的部分，留给人工", "optional: parts still uncovered that cannot be tested because of scope/constraints/authorization, left to a human")),
+			"unfinished": t.unfinishedParam(),
 		}, "reason", "covered"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
-			var a struct{ Reason, Covered, Gaps string }
+			var a struct {
+				Reason, Covered, Gaps string
+				Unfinished            []unfinishedDecision `json:"unfinished"`
+			}
 			_ = json.Unmarshal(in, &a)
 			a.Reason = strings.TrimSpace(a.Reason)
 			if a.Reason == "" || strings.TrimSpace(a.Covered) == "" {
@@ -61,6 +66,13 @@ func (t *ToolSet) declareExhausted() actool.CoreTool {
 			if finished < minFinishedIntentsForExhausted {
 				return actool.Errorf(fmt.Sprintf(tr(ctx, "拒绝：仅完成 %d 个意图（下限 %d），探索还不充分；请继续派本质不同的方向", "refused: only %d intents finished (minimum %d), exploration is not thorough enough; keep dispatching substantively different directions"), finished, minFinishedIntentsForExhausted)), nil
 			}
+			refusal, dropped, err := t.closeGuard(a.Unfinished)
+			if err != nil {
+				return actool.Errorf(fmt.Sprintf(tr(ctx, "无法读取意图状态: %v", "cannot read intent states: %v"), err)), nil
+			}
+			if refusal != "" {
+				return actool.Errorf(refusal), nil
+			}
 			payload := map[string]any{
 				"summary":    tr(ctx, "【任务探索已穷尽】", "[Task exploration exhausted] ") + a.Reason,
 				"detail":     tr(ctx, "已覆盖：", "Covered: ") + a.Covered,
@@ -70,12 +82,13 @@ func (t *ToolSet) declareExhausted() actool.CoreTool {
 				payload["detail"] = payload["detail"].(string) + tr(ctx, "\n未覆盖（需人工/授权）：", `
 Not covered (needs a human/authorization): `) + g
 			}
-			origin, _ := t.ts.OriginFactID()
-			var anchors []int64
-			if origin > 0 {
-				anchors = []int64{origin}
+			if left := t.unfinishedAtClose(dropped); len(left) > 0 {
+				payload["detail"] = payload["detail"].(string) + tr(ctx, "\n未测完的方向：\n", "\nDirections not fully tested:\n") + strings.Join(left, "\n")
 			}
-			if _, err := t.ts.AddNode(db.KindFact, payload, 0, "confirmed", "planner", anchors); err != nil {
+			// No anchors: they reference ASSETS. This used to pass the origin fact's node
+			// id, which either violated the foreign key (the task could never end) or, when
+			// an asset happened to have that id, marked an unrelated asset as tested.
+			if _, err := t.ts.AddNode(db.KindFact, payload, 0, "confirmed", "planner", nil); err != nil {
 				return actool.Errorf(fmt.Sprintf(tr(ctx, "记录结论失败: %v", "failed to record the conclusion: %v"), err)), nil
 			}
 			t.GoalMet = true // ends the task through the same engine path as goal_met
