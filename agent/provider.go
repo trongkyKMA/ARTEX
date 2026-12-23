@@ -277,10 +277,9 @@ func (c Config) NewProvider() (llm.Provider, error) {
 		Model:      c.Model,
 		HTTPClient: client,
 	}
-	// 思考开关与强度两个字段各自透传(空 = 该字段不发送)。二者解耦:
-	// 可只发 thinking.type、只发 effort、都发、或都不发。
-	lc.ThinkingType = c.ThinkingType
-	lc.ReasoningEffort = c.ReasoningEffort
+	// 思考开关与强度两个字段解耦(空 = 该字段不发送):可只发 thinking.type、只发
+	// effort、都发、或都不发。各格式/厂商的取值差异由 WireThinking 统一翻译。
+	lc.ThinkingType, lc.ReasoningEffort = c.WireThinking()
 	// 输出上限的字段名选择(空 = 用 max_tokens)。上限的「值」不在这里:它每轮随
 	// agentcore.Options.MaxTokens 走,provider 只决定把它塞进哪个键。
 	lc.MaxTokensField = c.MaxTokensField
@@ -292,7 +291,11 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	if c.RatePerSecond > 0 || c.RatePerMinute > 0 {
 		lc.RateLimit = &llm.RateLimit{PerSecond: c.RatePerSecond, PerMinute: c.RatePerMinute}
 	}
-	return llm.NewProvider(lc)
+	prov, err := llm.NewProvider(lc)
+	if err != nil {
+		return nil, err
+	}
+	return &thinkingProvider{inner: prov, model: c.Model, format: c.Format, effort: lc.ReasoningEffort}, nil
 }
 
 // IsQuotaExhaustedMessage deliberately recognizes only explicit balance,

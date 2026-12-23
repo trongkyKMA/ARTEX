@@ -66,6 +66,27 @@ const MAX_TOKENS_FIELD_HINTS: Record<string, string> = {
   "openai-responses":
     "Only selectable for the openai format. The Responses API field name is fixed as max_output_tokens.",
 };
+// 开关在三种格式下的实际含义不同（翻译在后端 agent/thinking.go），按格式说明。
+const THINKING_TYPE_HINTS: Record<string, string> = {
+  openai:
+    "Sends thinking.type. Do not send = omit the field (for models such as MiniMax that don't support it); Off = disabled; On = enabled. Some models cannot turn thinking off and reject Off (GLM-5.3 / 5.4).",
+  anthropic:
+    "Sends thinking.type. Do not send = omit the field; Off = disabled; On = enabled, or adaptive for Claude 4.6 and later. For Claude, prefer On: it keeps the reasoning between tool calls. Claude 4.5 and older reject On, and the newest Claude models reject Off.",
+  "openai-responses":
+    "The Responses API has no thinking field. Off sends reasoning.effort = none and overrides the effort below; Do not send and On both leave it to the effort.",
+};
+const THINKING_EFFORT_HINTS: Record<string, string> = {
+  openai:
+    "Sends reasoning_effort. Works on its own, for APIs that have no thinking field. Accepted levels depend on the model: GLM-5.3 / 5.4 take only low, high and max; DeepSeek treats medium and xhigh as high.",
+  anthropic: "Sends output_config.effort. Accepted levels depend on the model.",
+  "openai-responses": "Sends reasoning.effort. Ignored when the switch above is Off.",
+};
+// 卡片上的思考摘要：开关与强度都要体现，否则「关闭 + high」会被误显示成 high。
+function thinkingSummary(p: { format: string; thinking_type?: string; reasoning_effort?: string }): string {
+  if (p.thinking_type === "disabled") return "Thinking off";
+  if (p.reasoning_effort) return `Thinking ${p.reasoning_effort}`;
+  return p.thinking_type === "enabled" && p.format !== "openai-responses" ? "Thinking on" : "";
+}
 const EFFORT_LEVELS: { value: string; label: string }[] = [
   { value: NONE, label: "Do not send (default)" },
   { value: "low", label: "low" },
@@ -843,11 +864,7 @@ function ProfileSheet({
             <div className="flex items-center justify-between gap-4">
               <div className="grid gap-0.5">
                 <Label className="text-sm">Thinking switch · thinking.type</Label>
-                <p className="text-muted-foreground text-xs">
-                  Controls whether the thinking field is sent. Do not send = omit the field (compatible with models such
-                  as MiniMax that don't support it); Off = send disabled; On = send enabled. Independent of the effort
-                  below.
-                </p>
+                <p className="text-muted-foreground text-xs">{THINKING_TYPE_HINTS[format]}</p>
               </div>
               <Select value={thinkingType} onValueChange={setThinkingType}>
                 <SelectTrigger className="w-32 shrink-0">
@@ -865,11 +882,7 @@ function ProfileSheet({
             <div className="flex items-center justify-between gap-4 border-t pt-3">
               <div className="grid gap-0.5">
                 <Label className="text-sm">Thinking effort · reasoning_effort</Label>
-                <p className="text-muted-foreground text-xs">
-                  An independent effort level (OpenAI reasoning_effort / Anthropic output_config.effort). Some APIs have
-                  no thinking field and activate thinking by effort alone, so it can be set on its own without sending
-                  the thinking switch.
-                </p>
+                <p className="text-muted-foreground text-xs">{THINKING_EFFORT_HINTS[format]}</p>
               </div>
               <Select value={effort} onValueChange={setEffort}>
                 <SelectTrigger className="w-32 shrink-0">
@@ -1055,9 +1068,7 @@ export default function LLMPage() {
                         {p.rate_per_second}/s · {p.rate_per_minute}/min
                       </span>
                       {p.proxy && <span className="truncate">Proxy {p.proxy}</span>}
-                      {p.reasoning_effort && (
-                        <span>Thinking {p.reasoning_effort === "off" ? "off" : p.reasoning_effort}</span>
-                      )}
+                      {thinkingSummary(p) && <span>{thinkingSummary(p)}</span>}
                       {/* 轮询相关的两个字段只在轮询开着时才有意义，关着时不占版面 */}
                       {poolOn &&
                         !p.is_default &&

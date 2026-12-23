@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### LLM
+
+#### 修复的问题
+
+- **内部调用不再因「关闭思考」被拒**：上下文摘要、图谱压缩与拦截规则的 LLM 判定固定以 `thinking: disabled` 调用，而 GLM-5.3 / 5.4、较新的 Claude 等模型无法关闭思考，会直接返回 400——摘要连续失败三次后会静默停用。现在遇到 400/422 时改用该配置自身的思考设置重发一次，成功后记住，不再重复试探；同时为思考预留输出额度，避免正文被挤掉。
+- **`openai-responses` 的思考开关生效**：该接口没有 thinking 字段，此前「Off」被忽略、仍按强度思考。现在 Off 发送 `reasoning.effort: none` 并覆盖强度。
+- **Claude 的思考开关「On」可用**：Claude 4.6 及以后改发 `thinking.type: adaptive`（`enabled` 需要 `budget_tokens`，4.7 起不再接受）；其他厂商的 Anthropic 兼容端点仍发 `enabled`。
+- **LLM 配置页**：思考开关与强度的说明随格式变化，并注明各模型的限制；配置卡片同时体现开关与强度，「Off + high」不再显示为 high。
+
 ### Agent
 
 #### 新增的功能
