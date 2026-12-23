@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"maps"
 
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -123,7 +124,27 @@ func DecorateTool(t actool.CoreTool, desc string, schema map[string]any) actool.
 	if len(schema) == 0 {
 		schema = t.InputSchema()
 	}
-	return &overriddenTool{CoreTool: t, desc: desc, schema: schema}
+	return &overriddenTool{CoreTool: t, desc: desc, schema: withGuardParam(schema, t.InputSchema())}
+}
+
+// withGuardParam adds the close guard's "unfinished" parameter from the code schema
+// when the stored one lacks it (failed refresh, edited row). The model can only pass
+// what it is shown, so without it every attempt to end the task would be refused.
+func withGuardParam(schema, code map[string]any) map[string]any {
+	const name = "unfinished"
+	codeProps, _ := code["properties"].(map[string]any)
+	param, needed := codeProps[name]
+	props, _ := schema["properties"].(map[string]any)
+	if _, shown := props[name]; !needed || shown {
+		return schema
+	}
+	out, merged := maps.Clone(schema), maps.Clone(props)
+	if merged == nil {
+		merged = map[string]any{}
+	}
+	merged[name] = param
+	out["properties"] = merged
+	return out
 }
 
 // overriddenTool is a CoreTool decorator: it embeds the original (so all behavioral
