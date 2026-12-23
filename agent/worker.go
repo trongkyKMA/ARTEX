@@ -488,6 +488,7 @@ Target assets for this intent's asset_ids:
 			}
 		}
 	}
+	intentSeg += pendingApprovalBlock(lang, ts)
 	intentSeg += lang.T("\n\n开始执行上面这条意图：只做它、只产生事实、assets、finding、做完即停。若本意图方向已走到尽头（手段穷尽、无新线索），用 record_fact 写下结论后直接结束，不要为凑结果继续试探。", `
 
 Start executing the intent above: do only it, produce only facts, assets and findings, and stop when done. If this intent's direction has reached its end (techniques exhausted, no new leads), write the conclusion with record_fact and finish; do not keep probing just to produce a result.`)

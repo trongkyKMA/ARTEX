@@ -15,8 +15,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/execpriv"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/promptlang"
 	"github.com/Autumn-27/norma/hook"
 )
 
@@ -124,7 +126,19 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 			return g.block(ev.ToolName, systemBlockMessage("工作已取消，平台安全管控阻止执行"), "")
 		}
 		convID := intercept.ConvIDFromContext(ctx)
+		// A human already approved this very step (CVE approvals) and this run is the
+		// intent that decision dispatched: do not ask twice, but keep it on record.
+		if dec.RuleName == db.ImpactExecRule {
+			if approval, ok := intercept.ApprovedStep(ctx); ok {
+				dec.Message = "Human-approved step: " + approval
+				g.interceptor.Log(ctx, convID, dec, ev.ToolName, ev.Input, "allowed")
+				return hook.Result{}
+			}
+		}
 		if !g.interceptor.HandleAsk(ctx, convID, dec, ev.ToolName, ev.Input) {
+			if dec.RuleName == db.ImpactExecRule || dec.RuleName == db.ImpactShellRule {
+				return g.block(ev.ToolName, impactBlockMessage(promptlang.From(ctx)), "")
+			}
 			return g.block(ev.ToolName, systemBlockMessage("人工审批未通过（用户拒绝或审批超时）"), "")
 		}
 		return hook.Result{}
@@ -161,6 +175,18 @@ func (g *Guard) Evaluate(ctx context.Context, toolName string, input []byte) (bl
 func systemBlockMessage(reason string) string {
 	return "【ARTEX 平台管控·非目标防御】此调用被平台拦截。" +
 		"原因：" + reason + "。此操作被禁止。"
+}
+
+// impactBlockMessage tells the model what to do with a refused impactful step. It
+// names the way forward (record it, go on), so the agent does not re-encode the
+// payload and try again.
+func impactBlockMessage(lang promptlang.Lang) string {
+	return lang.T("【ARTEX 平台管控·非目标防御】此调用会在目标上执行命令或产生影响，需要人工批准，但未获批准（被拒绝或审批超时），因此没有执行。"+
+		"只读命令（id、cat、printenv 等）同样需要批准。不要改写、换编码、拆分或换工具重试。"+
+		"请用 record_fact 记录为 needs_approval（计划的步骤与理由；涉及 CVE 时用 `[CVE] CVE-YYYY-NNNNN needs_approval on <资产>: …` 格式），然后继续不需要执行命令的工作。",
+		"[ARTEX platform control, not a target defence] This call would run a command or cause an impact on the target. That needs human approval, which was not given (refused or timed out), so it was not executed. "+
+			"Read-only commands (id, cat, printenv, ...) need approval too. Do not rephrase, re-encode, split or retry it with another tool. "+
+			"Record it with record_fact as needs_approval (the planned step and why; for a CVE use the form `[CVE] CVE-YYYY-NNNNN needs_approval on <asset>: ...`), then go on with work that runs no command on the target.")
 }
 
 var reBlocked = regexp.MustCompile(`(?i)\b(403|forbidden|waf|blocked|rate.?limit|429|captcha|denied)\b`)

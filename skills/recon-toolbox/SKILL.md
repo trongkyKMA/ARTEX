@@ -147,7 +147,7 @@ No templates are baked into the image and public template download is disabled. 
 ```bash
 TEMPLATES=/app/cveintel/nuclei-templates
 [ -d "$TEMPLATES" ] || echo "no template mirror - skip nuclei, tell the planner"
-nuclei -l live-urls.txt -t "$TEMPLATES" -severity critical,high -tags exposure,misconfig -etags intrusive,dos,fuzz \
+nuclei -l live-urls.txt -t "$TEMPLATES" -severity critical,high -tags exposure,misconfig -etags intrusive,dos,fuzz,rce \
   -rl 10 -c 3 -timeout 10 -duc -ni $P -jsonl -o nuclei.jsonl >/dev/null
 # OAST templates only with the operator's server: replace -ni with -iserver "$INTERACTSH_SERVER" [-itoken ...]
 jq -r '[.info.severity, .["template-id"], .["matched-at"]] | @tsv' nuclei.jsonl

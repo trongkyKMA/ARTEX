@@ -163,6 +163,7 @@ type workExecution struct {
 	cancel context.CancelCauseFunc
 	done   chan error
 	action string // user action: pause | cancel
+	taskID string // owning task, for notices to its other running works
 }
 
 // nextPlannerRound returns the next planner round number for a task (1-based).
@@ -394,9 +395,9 @@ func NewEngine(m *Manager) *Engine {
 }
 
 // registerWork records the cancel for the work currently running intentID.
-func (e *Engine) registerWork(intentID int64, cancel context.CancelCauseFunc) {
+func (e *Engine) registerWork(taskID string, intentID int64, cancel context.CancelCauseFunc) {
 	e.workMu.Lock()
-	e.work[intentID] = &workExecution{cancel: cancel, done: make(chan error, 1)}
+	e.work[intentID] = &workExecution{cancel: cancel, done: make(chan error, 1), taskID: taskID}
 	e.workMu.Unlock()
 }
 
@@ -506,6 +507,28 @@ func (e *Engine) SteerWork(intentID int64, msg string) error {
 	return nil
 }
 
+// noticeApprovals tells the task's other running works about needs_approval steps
+// that intent from just recorded: their prompts were built before it existed, and a
+// parallel worker may be about to take the same step.
+func (e *Engine) noticeApprovals(taskID string, from int64, input []byte) {
+	steps := agent.NeedsApprovalSteps(input)
+	if len(steps) == 0 {
+		return
+	}
+	msg := agent.SiblingApprovalNotice(agent.LangOf("worker"), steps)
+	e.workMu.Lock()
+	var others []int64
+	for id, w := range e.work {
+		if w.taskID == taskID && id != from {
+			others = append(others, id)
+		}
+	}
+	e.workMu.Unlock()
+	for _, id := range others {
+		_ = e.SteerWork(id, msg) // an error means it has just finished
+	}
+}
+
 // drainSteer pops the oldest queued steering message for intentID (FIFO), if any.
 func (e *Engine) drainSteer(intentID int64) (string, bool) {
 	e.steerMu.Lock()
@@ -539,6 +562,8 @@ type steerHooks struct {
 	limit int
 	// label 形如 "worker-1 · #42"，只用于日志。
 	label string
+	// onFact, if set, sees the input of every successful record_fact call.
+	onFact func(input []byte)
 }
 
 // 空转回合(只有思考、既无正文也无工具调用)续跑次数的默认值，与 SDK 空响应重试的
@@ -612,6 +637,9 @@ func (h steerHooks) PreToolUse(ctx context.Context, name string, input []byte) (
 }
 
 func (h steerHooks) PostToolUse(ctx context.Context, name string, input, result []byte, isErr bool) {
+	if h.onFact != nil && name == "record_fact" && !isErr {
+		h.onFact(input)
+	}
 	if h.inner != nil {
 		h.inner.PostToolUse(ctx, name, input, result, isErr)
 	}
@@ -1030,7 +1058,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	}
 	// per-work child context so the planner's kill_work can stop just this work.
 	workCtx, workCancel := context.WithCancelCause(ectx)
-	e.registerWork(intent.ID, workCancel)
+	e.registerWork(t.ID, intent.ID, workCancel)
 	// wrap the guard hooks so steer_work can inject a mid-run course-correction
 	// for THIS intent (drained before the worker's next tool call).
 	iid := intent.ID
@@ -1041,6 +1069,9 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	}
 	label := fmt.Sprintf("%s · #%d", name, iid)
 	workCtx = intercept.WithTaskContext(workCtx, t.ID, label, taskEmit)
+	if check := approvedStep(t.Store, intent); check != nil {
+		workCtx = intercept.WithApprovedStep(workCtx, check)
+	}
 	// nudges 有意建在 model_error 重跑循环之外:空转续跑的上限是「这条意图」的总量，
 	// 重跑一轮不该把额度清零重来。
 	hooks := steerHooks{
@@ -1049,6 +1080,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		nudges: &atomic.Int64{},
 		limit:  e.emptyTurnNudgeLimit(),
 		label:  label,
+		onFact: func(input []byte) { e.noticeApprovals(t.ID, iid, input) },
 	}
 	wTaskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	e.BeginLLMCall(t.ID)

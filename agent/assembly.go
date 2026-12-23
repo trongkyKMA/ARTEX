@@ -63,7 +63,7 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 	}
 	lang := LangFrom(ctx)
 	out, def.FindingGuidance = findingWorkflowTools(lang, agentKey, out)
-	def.SkillGuidance = skillGuidance(lang, agentKey)
+	def.SkillGuidance = impactGuidance(lang, agentKey) + skillGuidance(lang, agentKey)
 	for i, t := range out {
 		out[i] = guardPanic(t)
 	}

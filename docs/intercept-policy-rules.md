@@ -21,7 +21,7 @@ Toàn bộ rule đã được chạy thử bằng engine regex RE2 của Go (đ�
 - **Cách hoạt động:** khi ARTEX khởi động, migration `intercept_policy_rules_v4` (`db/policy_rules.go`) tự thêm 11 rule `[Policy] …` lấy từ `db/policy_rules.json`, và tự chỉnh 3 rule mặc định (xem mục "Chỉnh 3 rule mặc định" bên dưới).
 - **Chạy một lần:** migration chạy đúng **một lần cho mỗi database**. Cờ của nó là `intercept_policy_rules_v4 = done` trong bảng `settings`.
 - **Không ghi đè thay đổi của người vận hành:** rule nào đã có (trùng tên) thì bỏ qua. Rule mặc định nào đã được sửa thì không bị đụng tới.
-- **Kiểm tra:** vào **System → Intercept rules**, phải thấy 11 rule tên bắt đầu bằng `[Policy]`, đang bật.
+- **Kiểm tra:** vào **System → Intercept rules**, phải thấy 13 rule tên bắt đầu bằng `[Policy]`, đang bật: 11 rule `deny` ở đây và 2 rule `ask` ở mục "Lệnh chạy trên target".
 - **Bật/tắt/sửa/xoá:** làm trực tiếp trên trang đó, có hiệu lực ngay.
 - **Đổi bộ rule cho cài mới:** sửa `db/policy_rules.json`, chạy `go test ./db/ -run TestPolicyRulesBehaviour` (57 ca), rồi build lại.
   - Với DB đã cài, sửa trên UI. Migration không chạy lại.
@@ -262,6 +262,27 @@ Mỗi rule chỉ được cập nhật khi pattern trong DB còn đúng bản c�
 - Danh sách endpoint không có `/` ở đầu (vd. `user/create user/delete`) giờ không còn bị chặn. Khi agent gọi thật `…/user/delete` bằng curl hoặc requests thì vẫn bị chặn.
 - Gọi reset password mà không gửi mật khẩu mới (body rỗng, chỉ có token) được cho qua, vì request như vậy không thể đổi mật khẩu.
 - Rule chỉ nhìn văn bản lệnh. Script đã ghi sẵn ra file rồi chạy bằng `python3 x.py` thì chỉ bị kiểm tra ở lúc ghi file (Write), không kiểm tra lúc chạy.
+
+## Lệnh chạy trên target: 2 rule `ask` (v9)
+
+**Lý do:** trong một lần chạy lab, một worker đã ghi `needs_approval` cho bước RCE của CVE-2021-41773, nhưng worker song song (không dùng `cve-verify`) vẫn gửi đúng request đó để chạy `cat` và `printenv`, vì cho rằng đó chỉ là thao tác đọc. Chốt chặn khi ấy chỉ là lời dặn trong prompt.
+
+- **Nguồn:** `db/impact_rules.go`, flag `intercept_rules_v9`, seed một lần cho mỗi database.
+- **Thiết lập:** action `ask`, priority 60–61 (dưới mọi rule `deny` có sẵn), timeout 900 giây rồi **từ chối**.
+- **Ngoại lệ duy nhất:** intent do nút Approve ở CVE approvals tạo ra được qua rule `Command execution`. Hệ thống đọc lại constraint ở từng lệnh, nên xoá constraint là thu hồi ngay. Ngoại lệ gắn với **tên rule**: đổi tên rule thì lệnh đã duyệt sẽ bị hỏi lại.
+- **Test:** `TestImpactRules` (payload và lệnh thường), `TestImpactGate` (giữ / duyệt / thu hồi qua guard thật).
+
+**Rule không bắt được:**
+- Payload được ghép lúc chạy, mã hoá (base64, hex, URL-encode nhiều lớp) hoặc lấy từ file/biến mà nội dung không nằm trong cùng lệnh, ví dụ `curl -d @body.txt "$URL"`. File do agent ghi thì được kiểm tra ở lúc ghi.
+- Lệnh hoặc tên tham số ngoài danh sách nhận biết, và lỗi thực thi code có payload riêng (deserialization dạng nhị phân, giao thức riêng).
+- Công cụ tự sinh payload bên trong: template nuclei gọi thẳng bằng `-t`, script exploit có sẵn, `sqlmap` không có cờ `--os-*`.
+- Form điền bằng trình duyệt khi payload chỉ là một từ như `id`.
+- Phạm vi của một lần Approve: trong intent đã duyệt, rule không so lệnh với đúng bước hay đúng host đã duyệt. Giới hạn đó vẫn nằm ở constraint mà agent đọc; lịch sử Intercept cho biết đã chạy gì.
+- Agent hoặc tool không nằm trong danh sách tool bị intercept, hay rule đã bị tắt.
+
+**Có thể bị giữ nhầm:** ghi chú hoặc báo cáo tạo bằng `Write` có chép nguyên PoC RCE; tham số URL có danh sách ngăn bằng `%7C` chứa từ `id`. Bấm Allow để tiếp tục.
+
+LLM judge không bù được các chỗ trống này nếu đang tắt (mặc định). Bật nó khi cần thêm một lớp hiểu ngữ nghĩa cho những lệnh không khớp rule nào.
 
 ## Kết quả kiểm thử (57/57)
 

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"fmt"
 	"regexp"
 	"time"
 )
@@ -22,6 +23,10 @@ var (
 	// The verdict word; a following "=0" / ": 2" means a count in a summary table.
 	needsApprovalWord = regexp.MustCompile(`\bneeds_approval\b(\s*[=:：]\s*\d)?`)
 )
+
+// ApprovalTag starts the text of the constraint that records a human decision on
+// needs_approval fact factID.
+func ApprovalTag(factID int64) string { return fmt.Sprintf("[approval:fact#%d]", factID) }
 
 // ParseCVEApproval reports whether text is a cve-verify needs_approval verdict
 // and returns its CVE id. It needs the skill's "[CVE] CVE-…" prefix, so run
