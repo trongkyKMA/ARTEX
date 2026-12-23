@@ -188,6 +188,11 @@ Lưu ý:
 Ghi nhớ:
 - **DeepSeek:** tên `deepseek-chat`/`deepseek-reasoner` đã bị bỏ từ 07/2026, dùng `deepseek-v4-pro` / `deepseek-v4-flash`.
 - **GLM:** tài khoản gói Coding Plan có thể chỉ dùng được Format OpenAI, với Base URL riêng `…/api/coding/paas/v4`.
+- **Thinking switch / effort:** chú thích trên form đổi theo Format.
+  - GLM-5.3 / 5.4: không tắt được thinking, để *Do not send* hoặc *On*; effort chỉ nhận `low` / `high` / `max`.
+  - DeepSeek: *Off* tắt được thinking; `medium` và `xhigh` được tính như `high`.
+  - Claude 4.6 trở lên: nên để *On* (ARTEX gửi `adaptive`). Claude 4.5 trở xuống không dùng được *On*.
+  - Format `openai-responses`: *Off* gửi effort `none` và bỏ qua ô effort; model không hỗ trợ `none` sẽ báo lỗi ở **Test connection**.
 - Form cảnh báo nếu model ID có khoảng trắng hoặc ký tự full-width. Lỗi này hay gặp khi copy từ tài liệu tiếng Trung.
 
 ### Gán model cho từng agent
