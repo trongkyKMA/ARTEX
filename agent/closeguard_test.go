@@ -266,3 +266,32 @@ func TestProveGoalRejectsInheritedEvidence(t *testing.T) {
 	}
 	f.mustClose("")
 }
+
+// The stored schema is what the model sees. One without "unfinished" (failed refresh,
+// edited row) left a live planner refused over an argument it had no way to pass.
+func TestStoredSchemaAlwaysShowsUnfinished(t *testing.T) {
+	ts := &ToolSet{lang: LangEN}
+	stored := func() map[string]any {
+		return map[string]any{"type": "object", "properties": map[string]any{"reason": map[string]any{"type": "string"}}}
+	}
+	props := func(tool actool.CoreTool) map[string]any {
+		return tool.InputSchema()["properties"].(map[string]any)
+	}
+	for _, tool := range []actool.CoreTool{ts.proveGoal(), ts.goalMet()} {
+		in := stored()
+		got := props(DecorateTool(tool, "", in))
+		if got["unfinished"] == nil || got["reason"] == nil || len(got) != 2 {
+			t.Fatalf("%s: properties = %v", tool.Name(), got)
+		}
+		if len(in["properties"].(map[string]any)) != 1 {
+			t.Fatalf("%s: the stored schema was modified", tool.Name())
+		}
+	}
+	if got := props(DecorateTool(ts.addIntent(), "", stored())); len(got) != 1 {
+		t.Fatalf("add_intent has no close guard, properties = %v", got)
+	}
+	edited := map[string]any{"properties": map[string]any{"unfinished": map[string]any{"description": "edited"}}}
+	if got := props(DecorateTool(ts.proveGoal(), "", edited)); got["unfinished"].(map[string]any)["description"] != "edited" {
+		t.Fatal("an edited description was overwritten")
+	}
+}
