@@ -490,6 +490,7 @@ func (s *Server) seedOrchestrationTools() {
 		_ = s.m.PG().SeedTool(t.Name(), t.Description(), schema, autoAgents)
 	}
 	s.refreshBuiltinToolSchemas()
+	s.refreshCloseGuardToolSchemas()
 	s.seedAutoDefaultBindings()
 	s.seedPlannerDefaultBindings()
 	s.seedPlannerListAssetsBinding()
@@ -547,6 +548,41 @@ func (s *Server) refreshBuiltinToolSchemas() {
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
 	log.Printf("[tools] refreshed orchestration/platform tool schemas to code defaults (one-time)")
+}
+
+// refreshCloseGuardToolSchemas brings the parameters added with the close guard
+// (add_intent.continues, prove_goal/goal_met.unfinished) into already-seeded rows
+// ONCE: the stored schema is what the model sees, so without it an upgraded planner
+// would be refused over an argument it cannot see. Only the schema is replaced —
+// the description did not change in code, so an operator's edited one is kept.
+func (s *Server) refreshCloseGuardToolSchemas() {
+	const flag = "tool_schema_refresh_close_guard_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	rows, err := s.m.pg.ListTools()
+	if err != nil {
+		log.Printf("[tools] close-guard schema refresh: cannot read tools, retrying on next start: %v", err)
+		return
+	}
+	stored := make(map[string]string, len(rows))
+	for _, r := range rows {
+		stored[r.Key] = r.Description
+	}
+	refresh := map[string]bool{"add_intent": true, "prove_goal": true, "goal_met": true}
+	for _, sd := range agent.BuiltinToolSeeds() {
+		desc, seeded := stored[sd.Key]
+		if !refresh[sd.Key] || !seeded {
+			continue
+		}
+		schema, _ := json.Marshal(sd.Schema)
+		if err := s.m.pg.RefreshToolDefaults(sd.Key, desc, schema); err != nil {
+			log.Printf("[tools] refresh %s schema failed, retrying on next start: %v", sd.Key, err)
+			return
+		}
+	}
+	_ = s.m.pg.SetSetting(flag, "true")
+	log.Printf("[tools] refreshed add_intent/prove_goal/goal_met schemas for the close guard (one-time)")
 }
 
 // unbindGoalMetDefault removes goal_met's default "planner" binding ONCE (guarded by

@@ -343,6 +343,15 @@ Identify and verify vulnerabilities on the discovered web services; prove each f
 
 - **Thêm goal:** task → tab **Overview** → card **Goal management** → nhập → **Add**. Thêm goal sẽ **tự kích hoạt lại** task đã xong.
 
+**Task không đóng khi còn hướng bị cắt dở.** Hướng `exhausted` (hết số bước hoặc thời gian) và `blocked` (lỗi model/mạng) vẫn còn phần chưa test. Trước khi đóng task, Planner phải cho làm tiếp phần đó, hoặc ghi rõ lý do là không cần (`not_needed`) hay cần người xử lý (`needs_human`). Nếu task đóng khi vẫn còn phần chưa test, ARTEX ghi một fact `[Task ended with N directions not fully tested]`: **đọc fact này trước khi coi task là đã test hết**. Vì vậy task có thể chạy lâu hơn trước. Task hết timeout vẫn dừng như cũ.
+
+### Kế thừa task trước (source task)
+Task có chọn source task sẽ đọc được kết luận, finding và lịch sử của task đó, nên thường xong nhanh hơn. Kết quả kế thừa chỉ là manh mối: muốn đánh dấu goal `met` phải có bằng chứng do chính task mới tạo ra.
+
+- **Quét bổ sung:** chọn source task để không làm lại từ đầu.
+- **Cần kết quả độc lập** (ví dụ kiểm tra trước khi lên PROD): không chọn source task, và không ghi trong goal rằng bỏ qua những phần đã làm. Kho tài sản vẫn dùng chung giữa các task.
+- Tỷ lệ coverage của task có source đã **gộp cả source task**, và một tài sản được tính là đã test chỉ cần có một fact gắn vào nó.
+
 ### Constraints: luật chơi cho agent
 Ở card **Constraints** (ngay dưới Goals). Goal Decomposition có thể tự sinh constraint `allow` rất hẹp (chỉ cho quét cổng). **Kiểm tra và sửa** cho khớp mục tiêu, ví dụ:
 

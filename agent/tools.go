@@ -38,6 +38,9 @@ func compactIntents(ns []*db.Node, parentsOf, yieldsOf map[int64][]int64) []map[
 		} else if tg, ok := p["target_id"]; ok && tg != nil && tg != "" {
 			m["asset_ids"] = []any{tg}
 		}
+		if f, ok := p["followup"]; ok {
+			m["followup"] = f // 被掐断的意图：剩余部分如何了结（见 closeguard.go）
+		}
 		if ps := parentsOf[n.ID]; len(ps) > 0 {
 			m["parents"] = ps // 上游：本意图派生自哪些节点（多个事实可共同产生一个意图）
 		}
@@ -461,6 +464,9 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	if stagnationViewers[t.worker] {
 		if st := stagnationOverview(t.lang, recentDone, vulnNodes); st != nil {
 			out["stagnation"] = st
+		}
+		if u := t.unfinishedOverview(); u != nil {
+			out["unfinished_intents"] = u
 		}
 	}
 	// findings 是任务里最高价值的产物 → 概览带最新一窗（≤10 条，vulnNodes 已按 id 降序即最新在前），
@@ -1040,6 +1046,7 @@ type intentItem struct {
 	Summary   string            `json:"summary"`
 	AssetIDs  []json.RawMessage `json:"asset_ids"`
 	ParentIDs []json.RawMessage `json:"parent_ids"`
+	Continues []json.RawMessage `json:"continues"`
 	Priority  int               `json:"priority"`
 }
 
@@ -1060,6 +1067,14 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 		}
 		if n.Kind != db.KindFact && n.Kind != db.KindFinding {
 			return 0, fmt.Errorf(t.T("parent_id %d 是 %q 节点，不能作为意图锚点：意图只能锚在已确认的【事实(fact)/发现(finding)】上，不能挂在意图/目标/提示上；顶层全新方向请留空 parent_ids", "parent_id %d is a %q node and cannot anchor an intent: intents can only be anchored on confirmed [facts / findings], not on intents/goals/hints; leave parent_ids empty for a brand-new top-level direction"), pidv, n.Kind)
+		}
+	}
+	// 续派：continues 只能指向本任务里被掐断的意图，同样在建节点前校验。
+	continues := pidList(it.Continues)
+	for _, cid := range continues {
+		n, err := t.ts.GetNode(cid)
+		if err != nil || n == nil || n.Kind != db.KindIntent || (n.State != "exhausted" && n.State != "blocked") {
+			return 0, fmt.Errorf(t.T("continues %d 不是本任务中被掐断(exhausted/blocked)的意图", "continues %d is not a cut-short (exhausted/blocked) intent of this task"), cid)
 		}
 	}
 	priority := it.Priority
@@ -1103,6 +1118,11 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 			_ = t.ts.Link(origin, db.RelDerivedFrom, id)
 		}
 	}
+	// A failure here is not fatal: the intent exists and the close guard will ask
+	// again about any cut-short one left unmarked.
+	for _, cid := range continues {
+		_ = t.ts.SetIntentFollowup(cid, db.IntentFollowup{Resolution: db.FollowupContinuedBy, By: id})
+	}
 	return id, nil
 }
 
@@ -1111,10 +1131,11 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 `)+
 		t.T("★优先批量：一轮筛出的多个新方向放进 intents 数组一次提交（比逐条调用省往返）。返回 ids 数组，与 intents 等长同序（失败项 id=0，详情见 errors）。单条则省略 intents 直接给顶层 summary。", "★Prefer batches: put all the new directions chosen in one round into the intents array and submit them at once (saves round trips compared with one call each). Returns an ids array of the same length and order as intents (failed items have id=0, see errors). For a single one, omit intents and give the top-level summary directly."),
 		obj(map[string]any{
-			"intents":    map[string]any{"type": "array", "description": t.T("【优先用这个】要新增的探索方向数组，按顺序处理。每个元素字段同下方顶层字段（summary/asset_ids/parent_ids/priority）。返回 ids 与本数组等长、同序。", "[Prefer this] array of exploration directions to add, processed in order. Each element has the same fields as the top-level fields below (summary/asset_ids/parent_ids/priority). Returns ids of the same length and order as this array."), "items": map[string]any{"type": "object"}},
+			"intents":    map[string]any{"type": "array", "description": t.T("【优先用这个】要新增的探索方向数组，按顺序处理。每个元素字段同下方顶层字段（summary/asset_ids/parent_ids/continues/priority）。返回 ids 与本数组等长、同序。", "[Prefer this] array of exploration directions to add, processed in order. Each element has the same fields as the top-level fields below (summary/asset_ids/parent_ids/continues/priority). Returns ids of the same length and order as this array."), "items": map[string]any{"type": "object"}},
 			"summary":    str(t.T("[单条] 一句话描述这个探索方向：做什么+为什么。已写清方向即可，不依赖资产 id。", "[single] one sentence describing this exploration direction: what to do + why. A clearly written direction is enough; it does not depend on asset ids.")),
 			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": t.T("本方向要测试/攻击的【目标资产 id】（**尽量传**，0/1/多个；是 list_assets 返回的资产 id，不是探索节点 id）：这条探索方向针对哪些资产（站点/接口/参数/主机等）。只要方向围绕某些具体资产就务必传上——它是「这条探索打哪些目标」的结构化标记，用于覆盖去重、把意图连入资产链路。仅当纯全局侦察、确实没有具体目标资产时才留空。", "[target asset ids] this direction tests/attacks (**pass them whenever possible**, 0/1/many; asset ids returned by list_assets, not exploration node ids): which assets (sites/endpoints/parameters/hosts, etc.) this direction targets. Whenever the direction revolves around concrete assets you must pass them: they are the structured marker of \"which targets this exploration hits\", used for coverage de-duplication and to link the intent into the asset lineage. Leave empty only for purely global reconnaissance with really no concrete target asset.")},
 			"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": t.T("上游锚点 id（可选，0/1/多个）：本方向由哪些【已确认的事实(fact)/发现(finding)】综合得出。**只能填已存在的 fact/finding 节点 id,不能填意图/目标/提示**——意图必须锚在已确认知识上,发现驱动而非凭空规划。多个事实共同产生一个新意图就传多个;顶层全新侦察方向请留空（会自动挂到任务起点 origin fact）。", "upstream anchor ids (optional, 0/1/many): which [confirmed facts / findings] this direction was derived from. **Only ids of existing fact/finding nodes; never intents/goals/hints**: intents must be anchored on confirmed knowledge, driven by discoveries rather than planned out of thin air. Pass several if several facts together produce one new intent; leave empty for a brand-new top-level reconnaissance direction (it is attached to the task's origin fact automatically).")},
+			"continues":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": t.T("本方向接着测哪些被掐断(exhausted/blocked)的意图 id（可选）。只有真的会把它剩下的部分测完才填；仅仅由它的结论引出另一个方向时不要填。", "ids of cut-short (exhausted/blocked) intents whose untested remainder this direction carries on (optional). Fill it only if this direction really finishes what they left; not when it merely follows another lead from their result.")},
 			"priority":   intp(t.T("优先级 0-10，默认5", "priority 0-10, default 5")),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
@@ -1177,14 +1198,16 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 	return t.writeExpTool("prove_goal", t.T("当你判断某个发现/事实证明了某个目标达成时调用：把证据节点连到目标节点，并标记目标 met。", "Call when you judge that a finding/fact proves a goal achieved: links the evidence node to the goal node and marks the goal met."),
 		obj(map[string]any{
 			"goal_id":     idp(t.T("目标节点 id", "goal node id")),
-			"evidence_id": idp(t.T("证明它的发现/事实节点 id", "id of the finding/fact node that proves it")),
+			"evidence_id": idp(t.T("证明它的发现/事实节点 id，必须是本任务自己产出的（关联任务的结论要先在本任务复核）", "id of the finding/fact node that proves it; it must come from this task (a conclusion of a linked task has to be re-verified here first)")),
 			"reason":      str(t.T("为什么这个证据满足该目标", "why this evidence satisfies the goal")),
+			"unfinished":  t.unfinishedParam(),
 		}, "goal_id", "evidence_id"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
-				GoalID     json.RawMessage `json:"goal_id"`
-				EvidenceID json.RawMessage `json:"evidence_id"`
-				Reason     string          `json:"reason"`
+				GoalID     json.RawMessage      `json:"goal_id"`
+				EvidenceID json.RawMessage      `json:"evidence_id"`
+				Reason     string               `json:"reason"`
+				Unfinished []unfinishedDecision `json:"unfinished"`
 			}
 			_ = json.Unmarshal(in, &a)
 			goal, ev := pid(a.GoalID), pid(a.EvidenceID)
@@ -1197,25 +1220,46 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			}
 			evidenceNode, err := t.ts.GetNodeWithSources(ev)
 			if err != nil || evidenceNode == nil || (evidenceNode.Kind != db.KindFact && evidenceNode.Kind != db.KindFinding) {
-				return actool.Errorf(t.T("evidence_id 必须是本任务或直接关联任务的事实/漏洞节点", "evidence_id must be a fact/finding node of this task or a directly linked task")), nil
+				return actool.Errorf(t.T("evidence_id 必须是本任务的事实/漏洞节点", "evidence_id must be a fact/finding node of this task")), nil
+			}
+			// 继承来的结论可能已过时、也可能当初就判错：只能作线索，不能替本任务交差。
+			if evidenceNode.Inherited {
+				return actool.Errorf(fmt.Sprintf(t.T("拒绝：evidence_id %d 来自关联任务 #%d。继承的结论只能当线索，请派意图在本任务复核，再用本任务产出的事实/漏洞证明目标。", "refused: evidence_id %d comes from linked task #%d. Inherited conclusions are only leads: dispatch an intent to re-verify it in this task, then prove the goal with the fact/finding this task produced."), ev, evidenceNode.SourceTaskID)), nil
+			}
+			// 每标记一个目标 met，就检查本任务是否【所有目标】都已 met；若是，自动判定
+			// 任务完成（置 GoalMet），无需再依赖模型显式调 goal_met。收官前先过 closeGuard，
+			// 被拒时目标保持 open，规划者才会继续被唤醒去处理没善终的方向。
+			goals, err := t.ts.ListByKind(db.KindGoal, 1000)
+			if err != nil {
+				return actool.Errorf(fmt.Sprintf(t.T("无法读取目标状态: %v", "cannot read goal states: %v"), err)), nil
+			}
+			last := true
+			for _, g := range goals {
+				if g.ID != goal && g.State != "met" {
+					last = false
+					break
+				}
+			}
+			if last {
+				refusal, dropped, err := t.closeGuard(a.Unfinished)
+				if err != nil {
+					return actool.Errorf(fmt.Sprintf(t.T("无法读取意图状态: %v", "cannot read intent states: %v"), err)), nil
+				}
+				if refusal != "" {
+					return actool.Errorf(refusal), nil
+				}
+				if err := t.recordUnfinishedAtClose(dropped); err != nil {
+					return actool.Errorf(fmt.Sprintf(t.T("记录未测完的方向失败: %v", "failed to record the unfinished directions: %v"), err)), nil
+				}
 			}
 			_ = t.ts.Link(ev, db.RelProves, goal)
-			_ = t.ts.SetNodeState(goal, "met")
-			// 每标记一个目标 met，就检查本任务是否【所有目标】都已 met；若是，自动判定
-			// 任务完成（置 GoalMet），无需再依赖模型显式调 goal_met。
-			if goals, err := t.ts.ListByKind(db.KindGoal, 1000); err == nil && len(goals) > 0 {
-				allMet := true
-				for _, g := range goals {
-					if g.State != "met" {
-						allMet = false
-						break
-					}
-				}
-				if allMet {
-					t.GoalMet = true
-					t.Reason = fmt.Sprintf(t.T("所有 %d 个目标均已 met（最后由 goal %d 触发）", "all %d goals are met (finally triggered by goal %d)"), len(goals), goal)
-					return actool.Text(fmt.Sprintf(t.T("goal %d marked met；本任务所有目标均已达成，任务自动判定完成", "goal %d marked met; all goals of this task are achieved and the task is automatically judged complete"), goal)), nil
-				}
+			if err := t.ts.SetNodeState(goal, "met"); err != nil {
+				return actool.Errorf(fmt.Sprintf(t.T("标记目标失败: %v", "failed to mark the goal: %v"), err)), nil
+			}
+			if last {
+				t.GoalMet = true
+				t.Reason = fmt.Sprintf(t.T("所有 %d 个目标均已 met（最后由 goal %d 触发）", "all %d goals are met (finally triggered by goal %d)"), len(goals), goal)
+				return actool.Text(fmt.Sprintf(t.T("goal %d marked met；本任务所有目标均已达成，任务自动判定完成", "goal %d marked met; all goals of this task are achieved and the task is automatically judged complete"), goal)), nil
 			}
 			return actool.Text(fmt.Sprintf("goal %d marked met", goal)), nil
 		})
@@ -1223,10 +1267,25 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 
 func (t *ToolSet) goalMet() actool.CoreTool {
 	return writeTool("goal_met", t.T("【立即结束整个任务】——仅当你确认任务的【全部目标都已真正达成、整体收官】时才调（注意是任务【整体】完成；仅仅达成了其中某一个目标/某一个 flag/某一个漏洞【不算】——那种情况用 prove_goal 标记该目标即可）。⚠️它不是用来“结束本轮规划”的：本轮没有新意图要派、或在等 worker 产出，都【直接结束本轮即可，不要调本工具】（0 个意图是完全正常的）。正常判定优先用 prove_goal 逐个证明目标；goal_met 只是绕过逐个证明、直接从全局收官的手段。", "[End the whole task immediately]: call it only when you are sure that [all of the task's goals are really achieved and the whole task is complete] (the task as a [whole]; achieving just one of the goals / one flag / one vulnerability [does not count]; in that case mark that goal with prove_goal). ⚠️It is not for \"ending this planning round\": when this round has no new intent to dispatch or is waiting for worker output, [just end the round; do not call this tool] (0 intents is perfectly normal). For normal judgement prefer proving goals one by one with prove_goal; goal_met only bypasses goal-by-goal proof to close the task globally."),
-		obj(map[string]any{"reason": str(t.T("达成理由（必须是目标真正达成的证据，不能是“本轮无新方向”这类结束本轮的理由）", "reason it is achieved (must be evidence that the goals are really achieved, not a round-ending reason like \"no new direction this round\")"))}, "reason"),
+		obj(map[string]any{"reason": str(t.T("达成理由（必须是目标真正达成的证据，不能是“本轮无新方向”这类结束本轮的理由）", "reason it is achieved (must be evidence that the goals are really achieved, not a round-ending reason like \"no new direction this round\")")), "unfinished": t.unfinishedParam()}, "reason"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			var a struct{ Reason string }
+			var a struct {
+				Reason     string
+				Unfinished []unfinishedDecision `json:"unfinished"`
+			}
 			_ = json.Unmarshal(in, &a)
+			if t.ts != nil {
+				refusal, dropped, err := t.closeGuard(a.Unfinished)
+				if err != nil {
+					return actool.Errorf(fmt.Sprintf(t.T("无法读取意图状态: %v", "cannot read intent states: %v"), err)), nil
+				}
+				if refusal != "" {
+					return actool.Errorf(refusal), nil
+				}
+				if err := t.recordUnfinishedAtClose(dropped); err != nil {
+					return actool.Errorf(fmt.Sprintf(t.T("记录未测完的方向失败: %v", "failed to record the unfinished directions: %v"), err)), nil
+				}
+			}
 			t.GoalMet = true
 			t.Reason = a.Reason
 			return actool.Text("acknowledged: goal marked met"), nil
