@@ -33,8 +33,10 @@ import {
   findPreset,
   LLM_PRESETS,
   type LLMFormat,
+  modelFormatWarning,
   modelIdWarning,
   presetDefaultFormat,
+  thinkingWarning,
 } from "@/lib/llm-presets";
 import type { LLMPoolMember, LLMPoolStatus, LLMProfile, LLMRetryOverride } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -407,7 +409,8 @@ function ProfileSheet({
   }, [open, profile]);
 
   const presetInfo = findPreset(preset);
-  const modelWarning = modelIdWarning(model);
+  const modelWarning = modelIdWarning(model) || modelFormatWarning(format, model, baseUrl);
+  const thinkingIssue = thinkingWarning(format, model, thinkingType, effort);
 
   // Choosing a provider fills the format + base URL (and a name if empty). The model
   // is left for the user to pick from the suggestions below.
@@ -602,15 +605,15 @@ function ProfileSheet({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="anthropic">
-                    Anthropic{presetInfo && !presetInfo.endpoints.anthropic ? " (not offered by this provider)" : ""}
+                    Anthropic{presetInfo && !presetInfo.endpoints.anthropic ? " (no preset URL)" : ""}
                   </SelectItem>
                   <SelectItem value="openai">
                     OpenAI (Chat Completions)
-                    {presetInfo && !presetInfo.endpoints.openai ? " (not offered by this provider)" : ""}
+                    {presetInfo && !presetInfo.endpoints.openai ? " (no preset URL)" : ""}
                   </SelectItem>
                   <SelectItem value="openai-responses">
                     OpenAI (Responses API)
-                    {presetInfo && !presetInfo.endpoints["openai-responses"] ? " (not offered by this provider)" : ""}
+                    {presetInfo && !presetInfo.endpoints["openai-responses"] ? " (no preset URL)" : ""}
                   </SelectItem>
                 </SelectContent>
               </Select>
@@ -897,6 +900,7 @@ function ProfileSheet({
                 </SelectContent>
               </Select>
             </div>
+            {thinkingIssue && <p className="text-amber-600 text-xs dark:text-amber-500">{thinkingIssue}</p>}
           </div>
 
           <ProfileRetryFields value={retry} onChange={setRetry} />

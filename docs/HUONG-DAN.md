@@ -186,12 +186,15 @@ Lưu ý:
 3. **API key** → **Test connection** → **Create** → bấm **Set active** trên card để làm profile mặc định.
 
 Ghi nhớ:
-- **DeepSeek:** tên `deepseek-chat`/`deepseek-reasoner` đã bị bỏ từ 07/2026, dùng `deepseek-v4-pro` / `deepseek-v4-flash`.
-- **GLM:** tài khoản gói Coding Plan có thể chỉ dùng được Format OpenAI, với Base URL riêng `…/api/coding/paas/v4`.
+- **DeepSeek:** dùng `deepseek-flash` (luôn trỏ tới bản Flash mới nhất) hoặc `deepseek-v4-pro`. `deepseek-v4-flash` chỉ còn được chuyển hướng tạm; `deepseek-chat`/`deepseek-reasoner` đã bị bỏ từ 07/2026. Tên phiên bản như `DeepSeek-V4.1-Flash-1214` không phải tên model khi gọi thẳng `api.deepseek.com`.
+- **GLM:** nên dùng API key thường. Từ 16/10/2026, key Coding Plan được tạo và tính tiền riêng, dùng Base URL `…/api/coding/paas/v4` với Format OpenAI; BigModel chỉ cho dùng key này trong các công cụ họ liệt kê, vi phạm có thể bị giới hạn hoặc khoá.
+- **OpenAI:** từ GPT-5.4, chọn Format **OpenAI (Responses API)**. Chat Completions không nhận gọi tool kèm reasoning, trong khi **Test connection** không gửi tool nên vẫn có thể báo OK.
+- **Claude:** thinking tính vào giới hạn output. Để *Output limit* bằng 0 thì ARTEX gửi 8192; tăng lên nếu câu trả lời bị cắt.
 - **Thinking switch / effort:** chú thích trên form đổi theo Format.
   - GLM-5.3 / 5.4: không tắt được thinking, để *Do not send* hoặc *On*; effort chỉ nhận `low` / `high` / `max`.
   - DeepSeek: *Off* tắt được thinking; `medium` và `xhigh` được tính như `high`.
-  - Claude 4.6 trở lên: nên để *On* (ARTEX gửi `adaptive`). Claude 4.5 trở xuống không dùng được *On*.
+  - Claude 4.6 trở lên: nên để *On* (ARTEX gửi `adaptive` và giữ phần suy luận giữa các lần gọi tool). Claude 4.5 trở xuống không dùng được *On*. Opus/Sonnet từ 5.5 và Fable không tắt được thinking.
+  - Log `[llm] model … refused N earlier thinking block(s)` là bình thường: prompt hoặc lịch sử đã đổi (task chạy tiếp, nén ngữ cảnh) nên ARTEX gửi lại mà không kèm suy luận cũ.
   - Format `openai-responses`: *Off* gửi effort `none` và bỏ qua ô effort; model không hỗ trợ `none` sẽ báo lỗi ở **Test connection**.
 - Form cảnh báo nếu model ID có khoảng trắng hoặc ký tự full-width. Lỗi này hay gặp khi copy từ tài liệu tiếng Trung.
 

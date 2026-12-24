@@ -171,13 +171,13 @@ func FromEnv() (Config, bool) {
 		c.Format = llm.FormatOpenAI
 		c.APIKey = oaiKey
 		if c.Model == "" {
-			c.Model = "gpt-4o"
+			c.Model = "gpt-5.2"
 		}
 	case "openai-responses":
 		c.Format = llm.FormatOpenAIResponses
 		c.APIKey = oaiKey
 		if c.Model == "" {
-			c.Model = "gpt-5"
+			c.Model = "gpt-6.2-sol"
 		}
 	default:
 		c.Format = llm.FormatAnthropic
@@ -210,14 +210,14 @@ func ConfigFrom(provider, model, baseURL, apiKey, proxy string) Config {
 		// provider appends "/chat/completions"; tolerate a full endpoint URL.
 		c.BaseURL = strings.TrimRight(strings.TrimSuffix(c.BaseURL, "/chat/completions"), "/")
 		if c.Model == "" {
-			c.Model = "gpt-4o"
+			c.Model = "gpt-5.2"
 		}
 	case "openai-responses":
 		c.Format = llm.FormatOpenAIResponses
 		// provider appends "/responses"; tolerate a full endpoint URL.
 		c.BaseURL = strings.TrimRight(strings.TrimSuffix(c.BaseURL, "/responses"), "/")
 		if c.Model == "" {
-			c.Model = "gpt-5"
+			c.Model = "gpt-6.2-sol"
 		}
 	default:
 		c.Format = llm.FormatAnthropic
@@ -294,6 +294,9 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	prov, err := llm.NewProvider(lc)
 	if err != nil {
 		return nil, err
+	}
+	if (c.Format == llm.FormatAnthropic || c.Format == "") && isClaude(c.Model) {
+		prov = &claudeThinkingProvider{inner: prov, model: c.Model}
 	}
 	return &thinkingProvider{inner: prov, model: c.Model, format: c.Format, effort: lc.ReasoningEffort}, nil
 }
