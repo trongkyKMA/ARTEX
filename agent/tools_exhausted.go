@@ -29,7 +29,9 @@ func IsExhaustedReason(reason string) bool { return strings.HasPrefix(reason, ex
 // open, so such tasks never stopped and kept re-issuing reworded directions.
 // Guards (checked server-side, not left to the model):
 //   - no intent may be open or running (nothing left to wait for);
-//   - at least minFinishedIntentsForExhausted intents must have finished;
+//   - at least minFinishedIntentsForExhausted intents must have finished, unless what
+//     is left waits for a human (waiting_approval): refusing then only pushes the
+//     planner into re-dispatching a denied step in other words;
 //   - every cut-short intent must be accounted for (closeguard.go).
 //
 // The conclusion is written as a fact so the report / UI shows why the task ended.
@@ -41,11 +43,14 @@ func (t *ToolSet) declareExhausted() actool.CoreTool {
 			"covered":    str(t.T("已覆盖的方向/资产面清单（简要，逗号分隔）", "list of covered directions/asset surfaces (brief, comma-separated)")),
 			"gaps":       str(t.T("可选：仍未覆盖但因范围/约束/授权不能测的部分，留给人工", "optional: parts still uncovered that cannot be tested because of scope/constraints/authorization, left to a human")),
 			"unfinished": t.unfinishedParam(),
+			"waiting_approval": map[string]any{"type": "array", "items": map[string]any{"type": "integer"},
+				"description": t.T("可选：needs_approval 事实 id 列表。仅当每个未达成的目标都只能靠这些待人工批准（或已被拒）的步骤达成、范围内没有其它方向时填写；填写后不受已完成意图数下限约束，且必须在 gaps 说明为何没有其它方向", "optional: ids of needs_approval facts. Fill in only when every unmet goal can be met only through these steps, which wait for a human or were refused, and no other direction is left in scope; the minimum number of finished intents then does not apply, and gaps must say why no other direction is left")},
 		}, "reason", "covered"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
 				Reason, Covered, Gaps string
 				Unfinished            []unfinishedDecision `json:"unfinished"`
+				WaitingApproval       []int64              `json:"waiting_approval"`
 			}
 			_ = json.Unmarshal(in, &a)
 			a.Reason = strings.TrimSpace(a.Reason)
@@ -63,7 +68,20 @@ func (t *ToolSet) declareExhausted() actool.CoreTool {
 			if err != nil {
 				return actool.Errorf(fmt.Sprintf(tr(ctx, "无法统计意图: %v", "cannot count intents: %v"), err)), nil
 			}
-			if finished < minFinishedIntentsForExhausted {
+			waiting, problem, err := t.waitingApprovalSteps(a.WaitingApproval)
+			if err != nil {
+				return actool.Errorf(fmt.Sprintf(tr(ctx, "无法读取待批准步骤: %v", "cannot read the steps awaiting approval: %v"), err)), nil
+			}
+			if problem != "" {
+				return actool.Errorf(problem), nil
+			}
+			if len(waiting) > 0 && strings.TrimSpace(a.Gaps) == "" {
+				return actool.Errorf(tr(ctx, "拒绝：使用 waiting_approval 时必须在 gaps 说明为何范围内没有其它方向能达成目标", "refused: with waiting_approval, gaps must say why no other direction in scope can meet the goal")), nil
+			}
+			if finished < minFinishedIntentsForExhausted && len(waiting) == 0 {
+				if pendingApprovalBlock(t.lang, t.ts) != "" {
+					return actool.Errorf(fmt.Sprintf(tr(ctx, "拒绝：仅完成 %d 个意图（下限 %d）。若范围内还有本质不同的方向，请派发它们；不要重派待批准的步骤或其任何变体。若每个未达成的目标都只能靠待人工批准的步骤达成，请在 waiting_approval 填入这些事实 id 再次调用", "refused: only %d intents finished (minimum %d). If substantively different directions remain in scope, dispatch those; do not dispatch a step awaiting approval again or any variant of it. If every unmet goal can be met only through steps awaiting human approval, call again with those fact ids in waiting_approval"), finished, minFinishedIntentsForExhausted)), nil
+				}
 				return actool.Errorf(fmt.Sprintf(tr(ctx, "拒绝：仅完成 %d 个意图（下限 %d），探索还不充分；请继续派本质不同的方向", "refused: only %d intents finished (minimum %d), exploration is not thorough enough; keep dispatching substantively different directions"), finished, minFinishedIntentsForExhausted)), nil
 			}
 			refusal, dropped, err := t.closeGuard(a.Unfinished)
@@ -81,6 +99,9 @@ func (t *ToolSet) declareExhausted() actool.CoreTool {
 			if g := strings.TrimSpace(a.Gaps); g != "" {
 				payload["detail"] = payload["detail"].(string) + tr(ctx, "\n未覆盖（需人工/授权）：", `
 Not covered (needs a human/authorization): `) + g
+			}
+			if len(waiting) > 0 {
+				payload["detail"] = payload["detail"].(string) + tr(ctx, "\n等待人工批准的步骤：\n", "\nSteps awaiting human approval:\n") + strings.Join(waiting, "\n")
 			}
 			if left := t.unfinishedAtClose(dropped); len(left) > 0 {
 				payload["detail"] = payload["detail"].(string) + tr(ctx, "\n未测完的方向：\n", "\nDirections not fully tested:\n") + strings.Join(left, "\n")
@@ -111,4 +132,33 @@ func (t *ToolSet) finishedIntentCount() (int, error) {
 		}
 	}
 	return n, nil
+}
+
+// waitingApprovalSteps checks the fact ids the planner says only a human can move on
+// and returns them as lines for the closing record. A step a human already approved
+// does not count: its intent has been dispatched and must be used.
+func (t *ToolSet) waitingApprovalSteps(ids []int64) (steps []string, problem string, err error) {
+	if len(ids) == 0 {
+		return nil, "", nil
+	}
+	cs, err := t.ts.ListConstraints()
+	if err != nil {
+		return nil, "", err
+	}
+	for _, id := range ids {
+		text, err := t.ts.NeedsApprovalText(id)
+		if err != nil {
+			return nil, "", err
+		}
+		if text == "" {
+			return nil, fmt.Sprintf(t.T("拒绝：#%d 不是本任务的 needs_approval 事实", "refused: #%d is not a needs_approval fact of this task"), id), nil
+		}
+		for _, c := range cs {
+			if c.Kind == "allow" && strings.HasPrefix(strings.TrimSpace(c.Text), db.ApprovalTag(id)) {
+				return nil, fmt.Sprintf(t.T("拒绝：#%d 已获人工批准，不再是待批准步骤", "refused: #%d was already approved by a human, so it no longer waits for approval"), id), nil
+			}
+		}
+		steps = append(steps, fmt.Sprintf("#%d %s", id, clipStep(text)))
+	}
+	return steps, "", nil
 }

@@ -124,25 +124,33 @@ func DecorateTool(t actool.CoreTool, desc string, schema map[string]any) actool.
 	if len(schema) == 0 {
 		schema = t.InputSchema()
 	}
-	return &overriddenTool{CoreTool: t, desc: desc, schema: withGuardParam(schema, t.InputSchema())}
+	return &overriddenTool{CoreTool: t, desc: desc, schema: withGuardParams(schema, t.InputSchema())}
 }
 
-// withGuardParam adds the close guard's "unfinished" parameter from the code schema
-// when the stored one lacks it (failed refresh, edited row). The model can only pass
-// what it is shown, so without it every attempt to end the task would be refused.
-func withGuardParam(schema, code map[string]any) map[string]any {
-	const name = "unfinished"
+// withGuardParams adds the parameters the closing tools' guards ask for ("unfinished",
+// "waiting_approval") from the code schema when the stored one lacks them (failed
+// refresh, edited row). The model can only pass what it is shown, so without them
+// every attempt to end the task would be refused.
+func withGuardParams(schema, code map[string]any) map[string]any {
 	codeProps, _ := code["properties"].(map[string]any)
-	param, needed := codeProps[name]
 	props, _ := schema["properties"].(map[string]any)
-	if _, shown := props[name]; !needed || shown {
+	var merged map[string]any
+	for _, name := range []string{"unfinished", "waiting_approval"} {
+		param, needed := codeProps[name]
+		if _, shown := props[name]; !needed || shown {
+			continue
+		}
+		if merged == nil {
+			if merged = maps.Clone(props); merged == nil {
+				merged = map[string]any{}
+			}
+		}
+		merged[name] = param
+	}
+	if merged == nil {
 		return schema
 	}
-	out, merged := maps.Clone(schema), maps.Clone(props)
-	if merged == nil {
-		merged = map[string]any{}
-	}
-	merged[name] = param
+	out := maps.Clone(schema)
 	out["properties"] = merged
 	return out
 }

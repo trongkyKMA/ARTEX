@@ -230,6 +230,56 @@ func TestCloseGuardDeclareExhausted(t *testing.T) {
 	}
 }
 
+// In a lab run the only step left had been denied by a human. The minimum number of
+// finished intents refused the planner's attempt to end the task, so it dispatched
+// the denied command again in other shapes.
+func TestDeclareExhaustedWaitingForApproval(t *testing.T) {
+	f := newCloseFixture(t, db.TaskCreateOptions{})
+	f.intent("done", "verify the CVE")
+	refuse := func(want, args string, a ...any) {
+		t.Helper()
+		if out, ok := f.call(f.tools.declareExhausted(), args, a...); ok || f.tools.GoalMet || !strings.Contains(out, want) {
+			t.Fatalf("want refusal with %q: ok=%v %s", want, ok, out)
+		}
+	}
+	// Nothing awaits approval: the minimum holds and the way around it is not mentioned.
+	if out, _ := f.call(f.tools.declareExhausted(), `{"reason":"r","covered":"c"}`); !strings.Contains(out, "minimum 8") || strings.Contains(out, "waiting_approval") {
+		t.Fatal(out)
+	}
+	step := f.node(db.KindFact, "confirmed", "[CVE] CVE-2021-41773 needs_approval on http://h/: run id")
+	refuse("waiting_approval", `{"reason":"r","covered":"c"}`)
+	refuse("gaps", `{"reason":"r","covered":"c","waiting_approval":[%d]}`, step)
+	refuse("not a needs_approval fact", `{"reason":"r","covered":"c","gaps":"g","waiting_approval":[%d]}`, f.fact)
+	table := f.node(db.KindFact, "confirmed", "run summary: confirmed=1, needs_approval=1")
+	refuse("not a needs_approval fact", `{"reason":"r","covered":"c","gaps":"g","waiting_approval":[%d,%d]}`, step, table)
+
+	// Approved: its intent must be used, the task is not waiting any more.
+	cid, err := f.ts.AddConstraint("allow", db.ApprovalTag(step)+" Approved by a human", "human")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuse("already approved", `{"reason":"r","covered":"c","gaps":"g","waiting_approval":[%d]}`, step)
+	if err := f.ts.DeleteConstraint(cid); err != nil {
+		t.Fatal(err)
+	}
+
+	// The other guards still apply.
+	running := f.intent("running", "another direction")
+	refuse("in progress", `{"reason":"r","covered":"c","gaps":"g","waiting_approval":[%d]}`, step)
+	f.setState(running, "exhausted")
+	refuse("unfinished", `{"reason":"r","covered":"c","gaps":"g","waiting_approval":[%d]}`, step)
+	f.setState(running, "done")
+
+	other := f.node(db.KindFact, "confirmed", "needs_approval: command injection proof on /ping")
+	if out, ok := f.call(f.tools.declareExhausted(), `{"reason":"r","covered":"c","gaps":"only the output of id is missing","waiting_approval":[%d,%d]}`, step, other); !ok || !f.tools.GoalMet {
+		t.Fatal(out)
+	}
+	facts, _ := f.ts.ListByKind(db.KindFact, 1)
+	if p := string(facts[0].Payload); !strings.Contains(p, "Steps awaiting human approval") || !strings.Contains(p, fmt.Sprintf("#%d", step)) || !strings.Contains(p, "/ping") {
+		t.Fatalf("conclusion must name the waiting steps: %s", p)
+	}
+}
+
 func TestResumedIntentMustBeAccountedForAgain(t *testing.T) {
 	f := newCloseFixture(t, db.TaskCreateOptions{})
 	cut := f.intent("exhausted", "cut")
@@ -286,6 +336,9 @@ func TestStoredSchemaAlwaysShowsUnfinished(t *testing.T) {
 		if len(in["properties"].(map[string]any)) != 1 {
 			t.Fatalf("%s: the stored schema was modified", tool.Name())
 		}
+	}
+	if got := props(DecorateTool(ts.declareExhausted(), "", stored())); got["unfinished"] == nil || got["waiting_approval"] == nil {
+		t.Fatalf("declare_exhausted: properties = %v", got)
 	}
 	if got := props(DecorateTool(ts.addIntent(), "", stored())); len(got) != 1 {
 		t.Fatalf("add_intent has no close guard, properties = %v", got)

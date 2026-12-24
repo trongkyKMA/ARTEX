@@ -31,7 +31,7 @@ Tài liệu này dành cho bản ARTEX đã được chỉnh sửa trong repo n�
 | Prompt LLM | Mặc định **tiếng Trung** (hợp với DeepSeek/GLM); report và retest được yêu cầu viết tiếng Anh. Từng agent có thể chuyển sang **tiếng Anh** trong trang Agent (ô *Run language*, nút *Apply to all agents*); hai bản prompt được giữ song song, không xoá bản nào | như trên |
 | Bảo mật | Setup token lần đầu, bỏ CORS `*`, bỏ xác thực bằng cookie, giới hạn đăng nhập sai, xoay khoá JWT, che secret MCP, header chống clickjacking | [SECURITY-AND-L10N-NOTES.md §2](../SECURITY-AND-L10N-NOTES.md) |
 | Thư viện | Vá lỗ hổng npm (26 → 6, còn lại chỉ ở CLI dev) và Go module | như trên |
-| Intercept | Vá 5 đường lách; **seed sẵn 11 rule chính sách** (không brute-force, không đổi mật khẩu, không xoá file hệ thống) | [docs/intercept-policy-rules.md](intercept-policy-rules.md) |
+| Intercept | Vá 5 đường lách; **seed sẵn 11 rule chính sách** (không brute-force, không đổi mật khẩu, không xoá file hệ thống) và **2 rule giữ lệnh chạy trên target để chờ người duyệt** | [docs/intercept-policy-rules.md](intercept-policy-rules.md) |
 | LLM | Ô chọn **Provider** tự điền Format/Base URL và gợi ý model | §6 |
 | Skill | Sửa frontmatter `scopesentry`, mở rộng mô tả `api-recon` | §7 |
 | Docker | Build image **từ chính source này** (`./docker-build.sh`), không kéo image gốc | §3 |
@@ -299,6 +299,10 @@ Lần đầu (`--fetch-only`) tải KEV, EPSS, mọi feed NVD theo năm và bả
 - **Approve**: tạo một operation constraint *Allow* có trích dẫn bước đó (kèm ghi chú nếu nhập), giao thẳng một intent để worker thực hiện ở mức tác động tối thiểu, và cho task chạy lại nếu task đã kết thúc hoặc đang tạm dừng.
 - **Reject**: tạo một constraint *Deny*, agent không được làm bước đó hay biến thể của nó.
 - Muốn đổi quyết định thì xoá constraint tương ứng trong **Operation constraints**, mục sẽ quay về trạng thái chờ. Chỉ duyệt khi giấy phép/CR của đợt kiểm thử cho phép thao tác đó.
+- Sau khi **Approve**, intent được giao chạy lệnh trên target mà không bị hỏi lại; mỗi lệnh vẫn được ghi vào lịch sử Intercept kèm căn cứ duyệt. Reverse shell, ghi file và công cụ lateral thì vẫn phải duyệt từng lệnh (§8).
+- Worker khác, kể cả worker không dùng `cve-verify`, gửi lệnh tương tự sẽ bị giữ lại chờ duyệt (§8).
+- Khi mọi mục tiêu còn lại chỉ phụ thuộc vào các bước chờ duyệt, planner được kết thúc task dù chưa đủ 8 intent, và fact kết luận liệt kê các bước đó. Task có thể **Done** mà vẫn còn mục chờ duyệt: xem khung **CVE approvals**, bấm **Approve** thì task chạy tiếp.
+- Template nuclei có tag `rce` không còn chạy ở tier 1, vì phần lớn chứng minh lỗi bằng cách chạy lệnh trên target. Chạy lại `cve_sync.py` một lần sau khi nâng cấp để index cập nhật.
 
 **Giới hạn của giai đoạn này:** chưa có matcher tự động, trang CVE hay dispatch. Agent tự chạy `cve_lookup.py` trong lượt làm việc. Các phần tự động nằm ở giai đoạn 2 (`CVE-AUTO-VERIFY-PLAN.md`).
 
@@ -318,9 +322,23 @@ Khi khởi động lần đầu, ARTEX tự thêm **11 rule `[Policy] …`** (ac
 
 Rule **không** chặn kỹ thuật test thông thường: thử vài mật khẩu mặc định, `ffuf` quét thư mục, `sqlmap`, `nmap -sV`, đọc file, crack hash offline…
 
-- **Kiểm tra:** vào **System → Intercept rules**, phải thấy 11 rule `[Policy]` đang bật. Hai rule mặc định `[Built-in] Recursive force delete rm -rf` và `[Built-in] Delete critical system directories` bị **tắt có chủ đích**, vì chúng chặn cả việc agent dọn file của chính nó.
+- **Kiểm tra:** vào **System → Intercept rules**, phải thấy 13 rule `[Policy]` đang bật (11 rule `deny` ở trên và 2 rule `ask` bên dưới). Hai rule mặc định `[Built-in] Recursive force delete rm -rf` và `[Built-in] Delete critical system directories` bị **tắt có chủ đích**, vì chúng chặn cả việc agent dọn file của chính nó.
 - **Lịch sử chặn:** **System → Intercept rules → History**, hoặc tab Intercept trong từng task.
 - **Chi tiết từng rule và cách sửa:** [docs/intercept-policy-rules.md](intercept-policy-rules.md).
+
+### Lệnh chạy trên target: giữ lại chờ duyệt
+Chạy **bất kỳ** lệnh nào trên target, kể cả `id`, `cat`, `printenv`, đều là thao tác có tác động và cần người duyệt. Hai rule action `ask` thực thi điều này với mọi agent:
+
+| Rule | Bắt gì | Intent đã Approve ở CVE approvals |
+|---|---|---|
+| `[Policy] Command execution on the target` | Path traversal tới chương trình trong `bin`/`sbin` (kể cả GET, kể cả khi đường dẫn nằm trong vòng lặp hoặc biến), command injection, tham số webshell (`cmd=id`), gadget thực thi code, `ssh user@host <lệnh>`, `nuclei -tags rce` | Chạy luôn, có ghi lịch sử |
+| `[Policy] Remote shell, file write or lateral tool` | Reverse shell, ghi file/webshell, `msfconsole`, impacket, `nxc -x`, `sqlmap --os-shell` | Vẫn phải duyệt từng lệnh |
+
+- **Duyệt:** lệnh bị giữ hiện ở trang **Approval records** và ngay trong phiên của worker. Worker đó dừng chờ; các worker khác vẫn chạy.
+- **Không ai duyệt trong 15 phút:** lệnh bị từ chối. Agent được yêu cầu ghi `needs_approval` rồi làm việc khác, không thử lại bằng cách viết khác. Đổi thời gian chờ ở cột timeout của rule.
+- **Không bị giữ:** trinh sát, GET/HEAD thông thường, đọc file dữ liệu qua path traversal, `{{7*7}}`, SQLi thông thường, và lệnh agent chạy trên máy của chính nó.
+- **Lab/CTF** được phép chạy lệnh thoải mái: tắt rule thứ nhất trong thời gian đó rồi bật lại.
+- **Những gì rule không bắt được:** xem [docs/intercept-policy-rules.md](intercept-policy-rules.md), mục "Lệnh chạy trên target".
 
 ### Giới hạn cần nhớ
 - Regex không bắt hết mọi cách viết lệnh (vd. `r''m`, base64 | sh). Vì vậy **luôn thêm Constraints vào task** (§9) để agent tự tuân thủ ngay từ khi lập kế hoạch.

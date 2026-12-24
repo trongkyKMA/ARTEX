@@ -35,7 +35,35 @@ var cveApprovalMu sync.Mutex
 // reviveForApproval is s.reviveTask; tests replace it so no planner run starts.
 var reviveForApproval = func(s *Server, t *Task) { s.reviveTask(t) }
 
-func approvalTag(factID int64) string { return fmt.Sprintf("[approval:fact#%d]", factID) }
+func approvalTag(factID int64) string { return db.ApprovalTag(factID) }
+
+// approvalFactKey marks the intent an approval dispatched with its fact id. Only
+// decideCVEApproval writes it: the agents' add_intent tool builds its payload from
+// fixed fields, so an agent cannot give itself an approved intent.
+const approvalFactKey = "approval_fact_id"
+
+// approvedStep returns the check that lets a human-approved intent pass the
+// command-execution rule, or nil when intent is not one. The allow constraint is
+// read on every call: deleting it withdraws the approval from a running worker.
+func approvedStep(store *db.ExplorationStore, intent *db.Node) func() (string, bool) {
+	var p map[string]json.RawMessage
+	var factID int64
+	if intent.Origin != "human" || json.Unmarshal(intent.Payload, &p) != nil ||
+		json.Unmarshal(p[approvalFactKey], &factID) != nil || factID <= 0 {
+		return nil
+	}
+	return func() (string, bool) {
+		cs, err := store.ListConstraints()
+		if err != nil {
+			return "", false
+		}
+		status, c := approvalDecision(cs, factID)
+		if status != "approved" || c.Origin != "human" {
+			return "", false
+		}
+		return c.Text, true
+	}
+}
 
 // CVEApprovalDTO is one needs_approval item on the task page.
 type CVEApprovalDTO struct {
@@ -222,7 +250,8 @@ func (s *Server) decideCVEApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	payload := map[string]any{"summary": fmt.Sprintf(
 		lang.T("执行已获人工批准的 cve-verify needs_approval 步骤（%s，事实 #%d）：%s。授权依据：操作约束「%s」。%s按 cve-verify 规则只做该步骤所需的最小影响验证并保留请求/响应证据：成立则 report_finding，不成立则记录事实。", "Execute the human-approved cve-verify needs_approval step (%s, fact #%d): %s. Authorization: operation constraint \"%s\". %sFollowing the cve-verify rules, do only the minimum-impact verification this step needs and keep the request/response evidence: report_finding if it holds, otherwise record a fact."),
-		fact.CVE, factID, step, tag, limit)}
+		fact.CVE, factID, step, tag, limit),
+		approvalFactKey: factID}
 	if len(fact.Anchors) > 0 {
 		payload["asset_ids"] = fact.Anchors
 	}
