@@ -203,8 +203,8 @@ func renderTriggers(lang Lang, ts *db.ExplorationStore, evs []TriggerEvent) stri
 			}
 		case "approval":
 			if ev.Summary == "approve" {
-				b.WriteString(fmt.Sprintf(lang.T("\n- 人批准了一项 cve-verify needs_approval 步骤，已登记为允许类操作约束，并已直投意图 #%d 执行它：%s —— 不要再为它重复派意图。", `
-- The human approved a cve-verify needs_approval step. It is registered as an allow operation constraint and intent #%d was dispatched directly to run it: %s. Do not dispatch another intent for it.`), ev.IntentID, ev.Detail))
+				b.WriteString(fmt.Sprintf(lang.T("\n- 一项 cve-verify needs_approval 步骤已获批准，已登记为允许类操作约束，并已直投意图 #%d 执行它：%s —— 不要再为它重复派意图。", `
+- A cve-verify needs_approval step was approved. It is registered as an allow operation constraint and intent #%d was dispatched directly to run it: %s. Do not dispatch another intent for it.`), ev.IntentID, ev.Detail))
 			} else {
 				b.WriteString(fmt.Sprintf(lang.T("\n- 人拒绝了一项 cve-verify needs_approval 步骤，已登记为禁止类操作约束：%s —— 不得为它或其变体派意图。", `
 - The human rejected a cve-verify needs_approval step. It is registered as a deny operation constraint: %s. Never dispatch an intent for it or any variant of it.`), ev.Detail))

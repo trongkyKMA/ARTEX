@@ -654,6 +654,19 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 	taskID, agentName := taskInfoFromCtx(ctx)
 	taskEmit := taskEmitFromCtx(ctx)
 
+	if i.AutoApprove() {
+		dec = autoApproved(dec)
+		audit := auditFor(ctx, dec, input, "allowed")
+		id, err := i.db.CreateDecidedIntercept(ruleID, convID, taskID, agentName, toolName, input, "allowed", dec.Message, audit)
+		if err != nil {
+			// The record is the only trace of what nobody reviewed: without it, do not run.
+			log.Printf("[approval] could not record an auto-approved %s call, blocking it: %v", toolName, err)
+			return false
+		}
+		i.bindResult(ctx, id, audit)
+		return true
+	}
+
 	audit := auditFor(ctx, dec, input, "pending")
 	pendingID, err := i.db.CreateInterceptPending(ruleID, convID, taskID, agentName, toolName, input, dec.Message, audit)
 	if err != nil {
@@ -668,6 +681,12 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 	// later decisions will be delivered through ch.
 	if saved, err := i.db.GetInterceptDetail(pendingID); err == nil && saved != nil && saved.Status != "pending" {
 		return saved.Status == "allowed" || (saved.Audit != nil && saved.Audit.EffectiveAction == "allow")
+	}
+
+	// The switch may have been turned on between the check above and the registration,
+	// in which case SetAutoApprove did not see this call.
+	if i.AutoApprove() {
+		_ = i.decide(pendingID, true, autoApproveNote)
 	}
 
 	detail, _ := json.Marshal(map[string]any{
@@ -737,13 +756,17 @@ var ErrAlreadyDecided = errors.New("审批已处理或不存在，请刷新记�
 
 // Decide resolves a pending request. Called by the HTTP decide endpoint.
 func (i *Interceptor) Decide(pendingID int64, allowed bool) error {
-	status := "denied"
+	reason := "人工拒绝执行"
 	if allowed {
-		status = "allowed"
+		reason = "人工允许执行"
 	}
-	action, reason := "deny", "人工拒绝执行"
+	return i.decide(pendingID, allowed, reason)
+}
+
+func (i *Interceptor) decide(pendingID int64, allowed bool, reason string) error {
+	status, action := "denied", "deny"
 	if allowed {
-		action, reason = "allow", "人工允许执行"
+		status, action = "allowed", "allow"
 	}
 	resolved, err := i.db.ResolveIntercept(pendingID, status, action, reason)
 	if err != nil {

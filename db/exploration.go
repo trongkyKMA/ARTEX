@@ -1160,12 +1160,13 @@ WHERE exploration_id=$1 AND kind='intent' AND state IN ('open','running'))`, s.e
 }
 
 // HasActiveHumanIntent reports whether an intent a human dispatched directly
-// (origin 'human', e.g. an approved cve-verify needs_approval step) is still
-// open or running. Goal completion must not cancel such work.
+// (origin 'human', e.g. an approved cve-verify needs_approval step) or the auto-approve
+// switch dispatched on their behalf (origin 'auto') is still open or running. Goal
+// completion must not cancel such work.
 func (s *ExplorationStore) HasActiveHumanIntent() (bool, error) {
 	var exists bool
 	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM exploration_nodes
-WHERE exploration_id=$1 AND kind='intent' AND origin='human' AND state IN ('open','running'))`, s.expID).Scan(&exists)
+WHERE exploration_id=$1 AND kind='intent' AND origin IN ('human','auto') AND state IN ('open','running'))`, s.expID).Scan(&exists)
 	return exists, err
 }
 

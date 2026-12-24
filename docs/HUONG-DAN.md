@@ -340,8 +340,24 @@ Chạy **bất kỳ** lệnh nào trên target, kể cả `id`, `cat`, `printenv
 - **Duyệt:** lệnh bị giữ hiện ở trang **Approval records** và ngay trong phiên của worker. Worker đó dừng chờ; các worker khác vẫn chạy.
 - **Không ai duyệt trong 15 phút:** lệnh bị từ chối. Agent được yêu cầu ghi `needs_approval` rồi làm việc khác, không thử lại bằng cách viết khác. Đổi thời gian chờ ở cột timeout của rule.
 - **Không bị giữ:** trinh sát, GET/HEAD thông thường, đọc file dữ liệu qua path traversal, `{{7*7}}`, SQLi thông thường, và lệnh agent chạy trên máy của chính nó.
+- **Không có người trực:** bật **Auto-approve** (mục ngay dưới).
 - **Lab/CTF** được phép chạy lệnh thoải mái: tắt rule thứ nhất trong thời gian đó rồi bật lại.
 - **Những gì rule không bắt được:** xem [docs/intercept-policy-rules.md](intercept-policy-rules.md), mục "Lệnh chạy trên target".
+
+### Auto-approve: chạy khi không có người trực
+Công tắc ở đầu trang **Approval records**, mặc định **tắt**, áp dụng cho mọi task và chat.
+
+| | Tắt (mặc định) | Bật |
+|---|---|---|
+| Lệnh bị giữ (rule `ask`, kể cả reverse shell và ghi file; model fallback trả về "ask") | Chờ duyệt, quá giờ thì từ chối | Chạy ngay, ghi lịch sử với lý do *Auto-approved* |
+| Bước CVE `needs_approval` | Chờ **Approve** trong task | Tự duyệt và giao intent, thẻ hiện *Auto-approved* |
+| Rule `deny`, rule asset, bước đã **Reject** | Vẫn chặn | Vẫn chặn |
+
+- **Khi vừa bật:** các lệnh đang chờ và bước CVE đang chờ trong task đang chạy được duyệt luôn. Task đang dừng hoặc đã xong không tự chạy lại; task đang dừng được duyệt khi anh cho chạy tiếp.
+- **Khi tắt:** có hiệu lực ngay từ lệnh kế tiếp, kể cả với bước CVE đã tự duyệt nhưng chưa chạy xong. Lệnh đã chạy thì không thu hồi được.
+- **Mỗi CVE chỉ tự duyệt một lần trên mỗi asset**, để task không lặp vô hạn. Bước ghi thêm sau đó cho cùng CVE và asset vẫn chờ người duyệt.
+- **Bước `needs_approval` không gắn CVE** không có thẻ duyệt, nên công tắc này cũng không giao chạy bước đó.
+- Sidebar hiện nhãn **Auto** cạnh *Approval records* khi đang bật. Chỉ bật khi giấy phép/CR của **mọi** task đang chạy cho phép chạy lệnh trên target; nên tắt trước khi test production.
 
 ### Giới hạn cần nhớ
 - Regex không bắt hết mọi cách viết lệnh (vd. `r''m`, base64 | sh). Vì vậy **luôn thêm Constraints vào task** (§9) để agent tự tuân thủ ngay từ khi lập kế hoạch.

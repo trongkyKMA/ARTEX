@@ -15,7 +15,8 @@ import (
 
 // CVE approvals: the cve-verify skill stops impactful (tier-3) steps at the
 // needs_approval verdict and records a fact. Agents may not approve those steps
-// themselves (agent/skill_guidance.go). Here a human does, from the task page:
+// themselves (agent/skill_guidance.go). Here a human does, from the task page, or the
+// auto-approve switch does on their behalf (auto_approve.go):
 //
 //   - approve: an allow constraint quoting the fact, plus an intent dispatched
 //     directly (like a main-agent direct intent) and the task revived, so the
@@ -73,6 +74,7 @@ type CVEApprovalDTO struct {
 	Status       string `json:"status"` // pending | approved | rejected
 	ConstraintID string `json:"constraint_id,omitempty"`
 	Decision     string `json:"decision,omitempty"` // the constraint text
+	Auto         bool   `json:"auto,omitempty"`     // decided by the auto-approve switch
 	IntentID     string `json:"intent_id,omitempty"`
 	TS           string `json:"ts"`
 }
@@ -103,6 +105,7 @@ func cveApprovalDTO(f db.CVEApprovalFact, cs []db.Constraint) CVEApprovalDTO {
 	if c != nil {
 		d.ConstraintID = strconv.FormatInt(c.ID, 10)
 		d.Decision = c.Text
+		d.Auto = c.Origin == autoOrigin
 	}
 	return d
 }
@@ -218,57 +221,76 @@ func (s *Server) decideCVEApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	d, code, err := s.engine.approveCVEStep(t, *fact, cs, note, false)
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	reviveForApproval(s, t) // a done/paused task must run again for the intent to be claimed
+	writeJSON(w, 200, d)
+}
+
+// approveCVEStep records the approval of one needs_approval fact and dispatches its
+// intent. auto = decided by the auto-approve switch, not by a person. On error it also
+// returns the HTTP status. The caller holds cveApprovalMu.
+func (e *Engine) approveCVEStep(t *Task, fact db.CVEApprovalFact, cs []db.Constraint, note string, auto bool) (CVEApprovalDTO, int, error) {
+	lang := agent.LangOf("planner")
+	step, tag := clipRunes(fact.Text, 400), approvalTag(fact.FactID)
+	origin := "human"
+	approvedBy := lang.T("%s 人工批准：可执行 %s 的 needs_approval 步骤——%s。", "%s Approved by a human: the needs_approval step of %s may be executed: %s.")
+	run := lang.T("执行已获人工批准的 cve-verify needs_approval 步骤", "Execute the human-approved cve-verify needs_approval step ")
+	if auto {
+		origin = autoOrigin
+		approvedBy = lang.T("%s 自动批准（操作员已开启自动批准）：可执行 %s 的 needs_approval 步骤——%s。", "%s Approved automatically (the operator switched auto-approve on): the needs_approval step of %s may be executed: %s.")
+		run = lang.T("执行已自动批准（操作员已开启自动批准）的 cve-verify needs_approval 步骤", "Execute the cve-verify needs_approval step approved automatically (the operator switched auto-approve on) ")
+	}
+
 	// approve: refuse up front when the fact's assets are out of scope for this
 	// task, so no allow constraint is left behind without a runnable intent.
-	if as := s.m.Assets(); as != nil && len(fact.Anchors) > 0 {
+	if as := e.m.Assets(); as != nil && len(fact.Anchors) > 0 {
 		taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 		hits, err := as.CheckAssetsIntercept(taskID, fact.Anchors)
 		if err != nil {
-			writeErr(w, 500, err.Error())
-			return
+			return CVEApprovalDTO{}, 500, err
 		}
 		if len(hits) > 0 {
-			writeErr(w, 409, "the fact's assets are blocked by the test scope: "+hits[0].Describe())
-			return
+			return CVEApprovalDTO{}, 409, fmt.Errorf("the fact's assets are blocked by the test scope: %s", hits[0].Describe())
 		}
 	}
-	text := fmt.Sprintf(lang.T("%s 人工批准：可执行 %s 的 needs_approval 步骤——%s。", "%s Approved by a human: the needs_approval step of %s may be executed: %s."), tag, fact.CVE, step)
+	text := fmt.Sprintf(approvedBy, tag, fact.CVE, step)
 	if note != "" {
 		// The operator's note is the binding limit; examples would only widen it.
 		text += lang.T(" 操作员限定（必须严格遵守，超出即视为未获批准）：", " Operator limit (must be followed strictly; anything beyond it counts as not approved): ") + note + lang.T("。不得扩大范围、不得写文件或持久化。", ". Do not widen the scope, write files or persist anything.")
 	} else {
 		text += lang.T("仅限该步骤所需的最小影响操作（如单条 id 级只读命令），不得扩大范围、不得写文件或持久化。", " Only the minimum-impact operation the step needs (e.g. a single read-only id-level command); do not widen the scope, write files or persist anything.")
 	}
-	cid, err := t.Store.AddConstraint("allow", text, "human")
+	cid, err := t.Store.AddConstraint("allow", text, origin)
 	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
+		return CVEApprovalDTO{}, 500, err
 	}
 	limit := ""
 	if note != "" {
 		limit = lang.T("操作员限定（必须严格遵守，超出即视为未获批准）：", "Operator limit (must be followed strictly; anything beyond it counts as not approved): ") + note + "。"
 	}
 	payload := map[string]any{"summary": fmt.Sprintf(
-		lang.T("执行已获人工批准的 cve-verify needs_approval 步骤（%s，事实 #%d）：%s。授权依据：操作约束「%s」。%s按 cve-verify 规则只做该步骤所需的最小影响验证并保留请求/响应证据：成立则 report_finding，不成立则记录事实。", "Execute the human-approved cve-verify needs_approval step (%s, fact #%d): %s. Authorization: operation constraint \"%s\". %sFollowing the cve-verify rules, do only the minimum-impact verification this step needs and keep the request/response evidence: report_finding if it holds, otherwise record a fact."),
-		fact.CVE, factID, step, tag, limit),
-		approvalFactKey: factID}
+		run+lang.T("（%s，事实 #%d）：%s。授权依据：操作约束「%s」。%s按 cve-verify 规则只做该步骤所需的最小影响验证并保留请求/响应证据：成立则 report_finding，不成立则记录事实。", "(%s, fact #%d): %s. Authorization: operation constraint \"%s\". %sFollowing the cve-verify rules, do only the minimum-impact verification this step needs and keep the request/response evidence: report_finding if it holds, otherwise record a fact."),
+		fact.CVE, fact.FactID, step, tag, limit),
+		approvalFactKey: fact.FactID}
 	if len(fact.Anchors) > 0 {
 		payload["asset_ids"] = fact.Anchors
 	}
-	intentID, err := t.Store.AddIntent(payload, 8, fact.Anchors, "human")
+	intentID, err := t.Store.AddIntent(payload, 8, fact.Anchors, origin)
 	if err != nil {
 		// Without the intent the approval would do nothing on a finished task:
 		// take the constraint back so the item stays pending and can be retried.
 		_ = t.Store.DeleteConstraint(cid)
-		writeErr(w, 500, err.Error())
-		return
+		return CVEApprovalDTO{}, 500, err
 	}
-	_ = t.Store.Link(factID, db.RelDerivedFrom, intentID)
+	_ = t.Store.Link(fact.FactID, db.RelDerivedFrom, intentID)
 	t.NotifyApproval(true, intentID, text)
-	reviveForApproval(s, t) // a done/paused task must run again for the intent to be claimed
 
-	cs = append(cs, db.Constraint{ID: cid, Kind: "allow", Text: text, Origin: "human"})
-	d := cveApprovalDTO(*fact, cs)
+	cs = append(cs, db.Constraint{ID: cid, Kind: "allow", Text: text, Origin: origin})
+	d := cveApprovalDTO(fact, cs)
 	d.IntentID = strconv.FormatInt(intentID, 10)
-	writeJSON(w, 200, d)
+	return d, 200, nil
 }
