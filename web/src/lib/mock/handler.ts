@@ -40,6 +40,7 @@ const delay = (ms = 120) => new Promise((r) => setTimeout(r, ms));
 // Requests mutate a runtime copy, never the exported fixtures. This keeps module
 // initialization deterministic for tests/HMR while preserving state across mock calls.
 const mockInterceptHistory = structuredClone(D.interceptHistory);
+let mockAutoApprove = false;
 const mockInterceptPending = structuredClone(D.interceptPending);
 const mockInterceptDetails = structuredClone(D.interceptDetails);
 const mockTasks = structuredClone(D.tasks);
@@ -2453,6 +2454,10 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     };
   }
   if (path === "/intercept/tool-config") return { enabled_tools: ["bash"] };
+  if (path === "/intercept/auto-approve") {
+    if (m === "PUT") mockAutoApprove = b.enabled === true;
+    return { enabled: mockAutoApprove };
+  }
   if (path === "/intercept/judge" && m === "GET")
     return {
       enabled: false,

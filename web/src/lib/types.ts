@@ -466,6 +466,7 @@ export interface CVEApproval {
   status: CVEApprovalStatus;
   constraint_id?: string;
   decision?: string;
+  auto?: boolean; // approved by the auto-approve switch, not by a person
   intent_id?: string;
   ts: string;
 }

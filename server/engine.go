@@ -891,6 +891,9 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		if e.isSettling(t.ID) {
 			return
 		}
+		// Steps recorded outside a worker, or while the server was down. Before the
+		// branches below, which may end the task.
+		e.autoApproveCVE(t)
 		// goalless（人工直投）分支：任务已无 open 目标时 planner 不跑——跑了会重判
 		// met→cancelExec 杀掉用户经主 agent 直投的意图。是否结束改由 frontier 决定：
 		// 还有 open/running 意图 → 保持 running、静默等待；意图已全部跑干 → 落 done。
@@ -1080,7 +1083,12 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		nudges: &atomic.Int64{},
 		limit:  e.emptyTurnNudgeLimit(),
 		label:  label,
-		onFact: func(input []byte) { e.noticeApprovals(t.ID, iid, input) },
+		onFact: func(input []byte) {
+			e.noticeApprovals(t.ID, iid, input)
+			if len(agent.NeedsApprovalSteps(input)) > 0 {
+				e.autoApproveCVE(t)
+			}
+		},
 	}
 	wTaskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	e.BeginLLMCall(t.ID)

@@ -1287,6 +1287,10 @@ export const api = {
     if (!r.ok) throw new Error(await r.text());
   },
 
+  // ---- auto-approve (unattended mode, global) ----
+  autoApprove: () => get<{ enabled: boolean }>("/intercept/auto-approve"),
+  setAutoApprove: (enabled: boolean) => put<{ enabled: boolean }>("/intercept/auto-approve", { enabled }),
+
   // ---- intercept LLM judge (模型兜底审批,全局配置) ----
   interceptGetJudgeConfig: () => get<JudgeConfig>("/intercept/judge"),
   interceptSetJudgeConfig: (cfg: JudgeConfig) => put<{ ok: boolean }>("/intercept/judge", cfg),
