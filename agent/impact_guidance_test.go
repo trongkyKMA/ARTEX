@@ -21,6 +21,11 @@ func TestImpactGuidance(t *testing.T) {
 			t.Errorf("%s (zh): %q", key, g)
 		}
 	}
+	for lang, want := range map[Lang]string{LangEN: "do not dispatch it again or any variant", LangZH: "不要再派发它或其任何变体"} {
+		if g := impactGuidance(lang, "planner"); !strings.Contains(g, want) || !strings.Contains(g, "waiting_approval") {
+			t.Errorf("planner (%s): %q", lang, g)
+		}
+	}
 	if s := SiblingApprovalNotice(LangEN, []string{"[CVE] CVE-2021-41773 needs_approval on http://h/: x"}); hasHan(s) || !strings.Contains(s, "CVE-2021-41773") {
 		t.Errorf("notice (en): %q", s)
 	}

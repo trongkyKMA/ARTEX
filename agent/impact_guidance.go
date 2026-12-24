@@ -32,10 +32,14 @@ const executorImpactRuleEN = "\n\n**Impactful operations need human approval (en
 	"The platform holds the requests of this kind that it recognises until a human approves; after a refusal or timeout do not rephrase, re-encode or retry with another tool."
 
 const plannerImpactRule = "\n\n**有影响的操作须经人工批准（平台强制拦截）**：在目标上执行任何命令或代码（包括 id、cat、printenv 等只读命令）、写文件、反弹 shell、改账户/数据、DoS，都只有人类能批准。" +
-	"除非任务描述或操作约束明确允许，不要派发需要这些操作的意图；派发相邻方向（如 CGI、命令注入、上传点排查）时，在意图里写明“不得在目标上执行命令”。事实里标为 needs_approval 的步骤留待人工批准。"
+	"除非任务描述或操作约束明确允许，不要派发需要这些操作的意图；派发相邻方向（如 CGI、命令注入、上传点排查）时，在意图里写明“不得在目标上执行命令”。事实里标为 needs_approval 的步骤留待人工批准。" +
+	"步骤一旦记为 needs_approval 或被拒，不要再派发它或其任何变体（换载荷、路径、编码、请求方法、工具都算），即使任务描述允许该操作也一样，除非此后有人类明确批准。" +
+	"若每个未达成的目标都只能靠这些步骤达成，就调 declare_exhausted，把它们的事实 id 填入 waiting_approval，结束任务；人类批准后任务会继续。"
 
 const plannerImpactRuleEN = "\n\n**Impactful operations need human approval (enforced by the platform)**: running any command or code on the target (read-only ones such as id, cat or printenv included), writing files, reverse shells, account/data changes and DoS can only be approved by a human. " +
-	"Unless the task description or an operation constraint explicitly allows it, do not dispatch intents that need them; when dispatching a neighbouring direction (CGI, command injection, upload points), state \"run no command on the target\" in the intent. Steps marked needs_approval in the facts wait for human approval."
+	"Unless the task description or an operation constraint explicitly allows it, do not dispatch intents that need them; when dispatching a neighbouring direction (CGI, command injection, upload points), state \"run no command on the target\" in the intent. Steps marked needs_approval in the facts wait for human approval. " +
+	"Once a step is recorded as needs_approval or was refused, do not dispatch it again or any variant of it (another payload, path, encoding, method or tool), even when the task description allows the operation, unless a human approves it afterwards. " +
+	"If every unmet goal can be met only through such steps, call declare_exhausted with their fact ids in waiting_approval and end the task; it continues once a human approves."
 
 const (
 	maxApprovalSteps    = 10

@@ -1,6 +1,8 @@
 package db
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"time"
@@ -83,6 +85,30 @@ ORDER BY id`, s.expID)
 		}
 	}
 	return out, nil
+}
+
+// NeedsApprovalText returns the text of confirmed fact factID of this exploration when
+// it records a needs_approval verdict, with or without a CVE; "" when it does not.
+func (s *ExplorationStore) NeedsApprovalText(factID int64) (string, error) {
+	var summary, detail string
+	err := s.db.QueryRow(`
+SELECT COALESCE(payload->>'summary',''), COALESCE(payload->>'detail','')
+FROM exploration_nodes
+WHERE id=$1 AND exploration_id=$2 AND kind='fact' AND state<>'deleted'`, factID, s.expID).Scan(&summary, &detail)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	for _, text := range []string{summary, detail} {
+		for _, loc := range needsApprovalWord.FindAllStringSubmatchIndex(text, -1) {
+			if loc[2] < 0 { // not a count such as "needs_approval=0"
+				return text, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // CVEApprovalFact returns one needs_approval fact of this exploration, or

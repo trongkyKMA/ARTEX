@@ -301,6 +301,7 @@ Lần đầu (`--fetch-only`) tải KEV, EPSS, mọi feed NVD theo năm và bả
 - Muốn đổi quyết định thì xoá constraint tương ứng trong **Operation constraints**, mục sẽ quay về trạng thái chờ. Chỉ duyệt khi giấy phép/CR của đợt kiểm thử cho phép thao tác đó.
 - Sau khi **Approve**, intent được giao chạy lệnh trên target mà không bị hỏi lại; mỗi lệnh vẫn được ghi vào lịch sử Intercept kèm căn cứ duyệt. Reverse shell, ghi file và công cụ lateral thì vẫn phải duyệt từng lệnh (§8).
 - Worker khác, kể cả worker không dùng `cve-verify`, gửi lệnh tương tự sẽ bị giữ lại chờ duyệt (§8).
+- Khi mọi mục tiêu còn lại chỉ phụ thuộc vào các bước chờ duyệt, planner được kết thúc task dù chưa đủ 8 intent, và fact kết luận liệt kê các bước đó. Task có thể **Done** mà vẫn còn mục chờ duyệt: xem khung **CVE approvals**, bấm **Approve** thì task chạy tiếp.
 - Template nuclei có tag `rce` không còn chạy ở tier 1, vì phần lớn chứng minh lỗi bằng cách chạy lệnh trên target. Chạy lại `cve_sync.py` một lần sau khi nâng cấp để index cập nhật.
 
 **Giới hạn của giai đoạn này:** chưa có matcher tự động, trang CVE hay dispatch. Agent tự chạy `cve_lookup.py` trong lượt làm việc. Các phần tự động nằm ở giai đoạn 2 (`CVE-AUTO-VERIFY-PLAN.md`).

@@ -11,6 +11,7 @@
 - **在目标上执行命令须经人工批准，由平台强制**：此前 tier 3 步骤停在 `needs_approval` 只是 cve-verify 的提示词约定，未加载该 skill 的并行 worker 可以直接发出同一条 RCE 请求（理由是 `cat`、`printenv`「只是读取」）。现在新增两条内置 `ask` 规则，对所有 agent 与自定义工具生效：`[Policy] Command execution on the target`（穿越到 `bin`/`sbin` 下的程序，包括程序路径写在循环列表或变量里、只发 GET 的情况，命令注入、webshell 参数、代码执行 gadget、`ssh user@host <命令>`、`nuclei -tags rce`）与 `[Policy] Remote shell, file write or lateral tool`（反弹 shell、写文件、msfconsole、impacket、`sqlmap --os-shell` 等）。命中后挂起等待人工批准，15 分钟无人处理则拒绝，并提示 agent 记录 `needs_approval` 后继续其它工作。优先级低于所有内置 `deny` 规则；普通只读探测不受影响。已有实例升级后自动获得，可在「系统 → 命令拦截」停用或修改。
 - **已批准的 CVE 步骤不会被再问一次**：在「CVE approvals」点击 Approve 派发的意图可直接通过第一条规则，每条命令仍记入拦截历史并注明批准依据；删除对应约束立即撤销。反弹 shell、写文件与横向工具不在此列，始终逐条审批。
 - **所有执行类 agent 都会被告知该规则**：提示词末尾追加（中英文），不再依赖 cve-verify 是否启用；新启动的 worker 会看到同任务中待批准的步骤，正在运行的 worker 在别人记录 `needs_approval` 时收到通知。
+- **只剩待批准步骤时任务可以直接结束**：`declare_exhausted` 要求至少完成 8 个意图；若剩下的只有待人工批准（或已被拒）的步骤，规划者会被拒绝结束，只能把被拒的命令换个写法再派一次。现在可在新参数 `waiting_approval` 填入这些 `needs_approval` 事实并在 `gaps` 说明没有其它方向，即可不受下限约束结束任务，结论会列出待批准步骤；已获批准的步骤不能用作理由。规划者同时被要求不得再派发已记录或被拒的步骤及其变体。
 - **nuclei 的 `rce` 模板不再在 tier 1 运行**：这类模板大多通过在目标上执行命令来证明漏洞（如 CVE-2021-41773 模板）。`cve-verify` 与 `recon-toolbox` 的命令增加 `-etags rce`，`cve_sync.py` 把它们标记为 intrusive（下次同步后生效）。
 
 ### LLM
