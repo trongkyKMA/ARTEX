@@ -73,7 +73,7 @@ func (p *thinkingProvider) prepare(req llm.CompletionRequest) llm.CompletionRequ
 		return req
 	}
 	if p.forced.Load() {
-		return withoutThinkingOverride(req)
+		return p.withoutThinkingOverride(req)
 	}
 	if p.format == llm.FormatOpenAIResponses {
 		if p.effort == effortNone {
@@ -88,10 +88,15 @@ func (p *thinkingProvider) prepare(req llm.CompletionRequest) llm.CompletionRequ
 }
 
 // withoutThinkingOverride lets the call think as the profile says. Temperature
-// goes too: models with forced thinking accept only their default.
-func withoutThinkingOverride(req llm.CompletionRequest) llm.CompletionRequest {
+// goes too: models with forced thinking accept only their default. Claude's earlier
+// reasoning is left out, as it is with thinking off: these calls bring their own
+// system prompt, which newer models refuse to combine with it.
+func (p *thinkingProvider) withoutThinkingOverride(req llm.CompletionRequest) llm.CompletionRequest {
 	req.Thinking = ""
 	req.Temperature = nil
+	if p.format != llm.FormatOpenAI && isClaude(p.model) {
+		req.Messages = withoutThinkingBlocks(req.Messages)
+	}
 	req.MaxTokens = addHeadroom(req.MaxTokens)
 	return req
 }
@@ -126,7 +131,7 @@ func (p *thinkingProvider) Complete(ctx context.Context, req llm.CompletionReque
 	if !p.retryable(req, err) {
 		return msg, stop, usage, err
 	}
-	msg2, stop2, usage2, err2 := p.inner.Complete(ctx, withoutThinkingOverride(req))
+	msg2, stop2, usage2, err2 := p.inner.Complete(ctx, p.withoutThinkingOverride(req))
 	if err2 != nil {
 		return msg, stop, usage, err // not about thinking: report the original error
 	}
@@ -153,7 +158,7 @@ func (p *thinkingProvider) Stream(ctx context.Context, req llm.CompletionRequest
 			return
 		}
 		started = false
-		for ev, err := range p.inner.Stream(ctx, withoutThinkingOverride(req)) {
+		for ev, err := range p.inner.Stream(ctx, p.withoutThinkingOverride(req)) {
 			if !started {
 				if err != nil {
 					yield(llm.StreamEvent{}, rejected)

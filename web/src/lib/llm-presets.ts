@@ -4,7 +4,7 @@
 // IDs to click instead of typing them. Everything stays editable, and the refresh
 // button next to the model field still loads the exact, live model list from the
 // provider (/models) - that list is authoritative; the suggestions below are a
-// snapshot (Nov 2026) and providers rename/retire models regularly.
+// snapshot (Dec 2026) and providers rename/retire models regularly.
 //
 // Base URL rules (see agent/provider.go ConfigFrom): the backend appends
 //   format "anthropic"        -> {base}/v1/messages
@@ -35,8 +35,8 @@ export const LLM_PRESETS: LLMPreset[] = [
       openai: "https://api.deepseek.com",
       anthropic: "https://api.deepseek.com/anthropic",
     },
-    models: ["deepseek-v4-pro", "deepseek-v4-flash"],
-    note: "The legacy names deepseek-chat / deepseek-reasoner were retired in July 2026; use the v4 names.",
+    models: ["deepseek-flash", "deepseek-v4-pro"],
+    note: "deepseek-flash always points to the latest Flash version. deepseek-v4-flash is only redirected to it for now, and deepseek-chat / deepseek-reasoner no longer exist.",
   },
   {
     id: "zhipu",
@@ -45,8 +45,8 @@ export const LLM_PRESETS: LLMPreset[] = [
       openai: "https://open.bigmodel.cn/api/paas/v4",
       anthropic: "https://open.bigmodel.cn/api/anthropic",
     },
-    models: ["glm-5.3", "glm-5.2", "glm-5.1"],
-    note: "Accounts on a GLM Coding Plan may only be able to use the OpenAI format. Coding Plan keys use a separate base URL (…/api/coding/paas/v4); enter it manually if needed.",
+    models: ["glm-5.4", "glm-5.3", "glm-5.3-flash", "glm-5.2"],
+    note: "Use a standard API key. Coding Plan keys are created and billed separately, use the base URL …/api/coding/paas/v4 for the OpenAI format, and BigModel allows them only in the tools it lists.",
   },
   {
     id: "zai",
@@ -55,8 +55,8 @@ export const LLM_PRESETS: LLMPreset[] = [
       openai: "https://api.z.ai/api/paas/v4",
       anthropic: "https://api.z.ai/api/anthropic",
     },
-    models: ["glm-5.3", "glm-5.2", "glm-5.1"],
-    note: "Accounts on a GLM Coding Plan may only be able to use the OpenAI format.",
+    models: ["glm-5.4", "glm-5.3", "glm-5.3-flash", "glm-5.2"],
+    note: "Use a standard API key. Coding Plan keys are created and billed separately and use the base URL …/api/coding/paas/v4 for the OpenAI format.",
   },
   {
     id: "anthropic",
@@ -64,7 +64,8 @@ export const LLM_PRESETS: LLMPreset[] = [
     endpoints: {
       anthropic: "https://api.anthropic.com",
     },
-    models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1"],
+    models: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"],
+    note: "Thinking counts towards the output limit. With Output limit 0, ARTEX sends 8192 to Claude; raise it if replies are cut off.",
   },
   {
     id: "openai",
@@ -73,7 +74,8 @@ export const LLM_PRESETS: LLMPreset[] = [
       "openai-responses": "https://api.openai.com/v1",
       openai: "https://api.openai.com/v1",
     },
-    models: ["gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano"],
+    models: ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"],
+    note: "Keep the Responses API format: from GPT-5.4 on, OpenAI does not accept tool calls with reasoning through Chat Completions.",
   },
 ];
 
@@ -111,5 +113,38 @@ export function modelIdWarning(model: string): string {
   if (/\s/.test(model)) return "Model IDs normally contain no spaces.";
   if (/[^\x21-\x7e]/.test(model))
     return "The model ID contains non-ASCII characters (e.g. full-width punctuation); check the exact ID.";
+  return "";
+}
+
+/**
+ * Warns when the model will not work in the chosen format, or its name is on the way
+ * out. Test connection does not catch the format case: it sends no tools.
+ */
+export function modelFormatWarning(format: LLMFormat, model: string, baseUrl: string): string {
+  const m = model.trim().toLowerCase();
+  if (format === "openai" && /(^|\/)gpt-(5\.[4-9]|[6-9])/.test(m))
+    return "OpenAI accepts tool calls with reasoning from this model only through the Responses API. Test connection can pass here while agents fail; choose the format OpenAI (Responses API).";
+  if (/^https?:\/\/api\.deepseek\.com(\/|$)/.test(norm(baseUrl))) {
+    if (m === "deepseek-chat" || m === "deepseek-reasoner")
+      return "DeepSeek retired this name in July 2026; use deepseek-flash or deepseek-v4-pro.";
+    if (m.startsWith("deepseek-v4-flash")) return "DeepSeek only redirects this name for now; use deepseek-flash.";
+    if (/^deepseek-v[\d.]+-(flash|pro)-\d{4}$/.test(m))
+      return "This is a version name, not a model ID of DeepSeek's API; use deepseek-flash or deepseek-v4-pro.";
+  }
+  return "";
+}
+
+/** Warns about a thinking switch / effort the model is documented to reject. */
+export function thinkingWarning(format: LLMFormat, model: string, thinkingType: string, effort: string): string {
+  const m = model.trim().toLowerCase();
+  const off = thinkingType === "disabled";
+  if (/glm-5\.[34]/.test(m)) {
+    if (off) return "This model cannot turn thinking off and rejects Off; use Do not send or On.";
+    if (effort === "medium" || effort === "xhigh") return "This model supports only the efforts low, high and max.";
+  }
+  if (off && format === "anthropic" && /claude-(fable|mythos)-|claude-(opus|sonnet)-5[-.][5-9]/.test(m))
+    return "This model cannot turn thinking off and rejects Off; use On.";
+  if (off && format === "openai-responses" && /gpt-6(\.\d+)?-astra|gpt-6\.[1-9]\d*-sol/.test(m))
+    return "This model does not accept the effort none that Off sends; use Do not send with the effort low.";
   return "";
 }
