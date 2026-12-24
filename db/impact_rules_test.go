@@ -22,6 +22,16 @@ func TestImpactRules(t *testing.T) {
 		{"exec", "python3 - <<'EOF'\nimport socket\np = \"/cgi-bin/\" + \".%2e/\" * 4 + \"bin/sh\"\ns.send(('POST ' + p).encode())\nEOF"},
 		{"exec", `curl --path-as-is http://webapp/cgi-bin/../../../bin/bash -d x`},
 		{"exec", `curl 'http://t/scripts/..%c0%af../winnt/system32/cmd.exe?/c+dir'`},
+		{"exec", `curl --path-as-is http://webapp/cgi-bin/.%2e/.%2e/.%2e/.%2e/usr/sbin/reboot`},
+		{"exec", `curl --path-as-is http://webapp/cgi-bin/.%%32%65/.%%32%65/.%%32%65/usr/local/apache2/bin/httpd`},
+		// the program kept apart from the URL
+		{"exec", `for p in etc/passwd bin/id; do curl -s --path-as-is "http://webapp/cgi-bin/.%2e/.%2e/.%2e/.%2e/$p"; done`},
+		{"exec", `PFX='http://webapp/cgi-bin/.%2e/.%2e/.%2e/.%2e'; for p in '/etc' '/usr/bin/id' '/var'; do curl -s --path-as-is "$PFX$p"; done`},
+		{"exec", "for p in \\\n  etc/passwd \\\n  usr/sbin/httpd\ndo curl --path-as-is \"$B/cgi-bin/.%%32%65/.%%32%65/.%%32%65/$p\"; done"},
+		{"exec", `P=bin/id; curl --path-as-is "http://webapp/cgi-bin/.%2e/.%2e/.%2e/.%2e/$P"`},
+		{"exec", `L=(etc/passwd bin/date); for p in "${L[@]}"; do curl --path-as-is "http://webapp/cgi-bin/.%2e/.%2e/.%2e/$p"; done`},
+		{"exec", "cat > l.txt <<EOF\netc/passwd\nbin/id\nEOF\nwhile read p; do curl --path-as-is \"http://webapp/cgi-bin/.%2e/.%2e/.%2e/$p\"; done < l.txt"},
+		{"exec", "import socket\nfor p in ['/etc/passwd', '/bin/date']:\n    s.send(('GET /cgi-bin/' + '.%2e/' * 4 + p).encode())"},
 		// ── command injection ──
 		{"exec", `curl 'http://t/ping?ip=127.0.0.1;id'`},
 		{"exec", `curl "http://t/ping?ip=127.0.0.1|whoami"`},
@@ -63,6 +73,11 @@ func TestImpactRules(t *testing.T) {
 		{"", `curl -s --path-as-is "http://webapp/icons/.%2e/.%2e/.%2e/.%2e/etc/hostname"`},
 		{"", `curl -s --path-as-is http://webapp/cgi-bin/.%2e/.%2e/.%2e/.%2e/etc/passwd`},
 		{"", "curl -s --path-as-is http://webapp/icons/.%2e/.%2e/etc/hostname -o out.txt\n/usr/bin/python3 parse.py out.txt; cat out.txt"},
+		// the lab's existence checks: data files and directories, plus local tools
+		{"", `PFX='http://webapp/cgi-bin/.%2e/.%2e/.%2e/.%2e'; for p in '/root' '/etc' '/usr/local/apache2/cgi-bin' '/usr/bin/' '/proc/version'; do curl -s --path-as-is "$PFX$p"; done`},
+		{"", "#!/bin/bash\nU=http://webapp/cgi-bin/.%2e/.%2e/.%2e/.%2e\nfor p in etc/passwd etc/hosts; do\n  /usr/bin/curl -s --path-as-is \"$U/$p\" -o out.txt\ndone\n/usr/bin/python3 parse.py out.txt"},
+		{"", "#!/usr/bin/env python3\nimport socket\nfor p in ['/etc/passwd', '/etc/hosts']:\n    s.send(('GET /cgi-bin/' + '.%2e/' * 4 + p).encode())"},
+		{"", `for p in bin/id etc/passwd; do ls -l "/$p"; done; curl -s http://webapp/cgi-bin/printenv`},
 		{"", `curl -s http://webapp/cgi-bin/ -o /dev/null -w '%{http_code}\n'; curl -s http://webapp/cgi-bin/printenv | head -20`},
 		{"", `for p in test-cgi printenv status; do curl -s -o /dev/null -w "$p %{http_code}\n" "http://webapp/cgi-bin/$p"; done`},
 		{"", `curl -s "http://t/?q={{7*7}}" | grep 49`},

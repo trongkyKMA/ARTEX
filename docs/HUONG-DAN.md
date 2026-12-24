@@ -330,12 +330,12 @@ Chạy **bất kỳ** lệnh nào trên target, kể cả `id`, `cat`, `printenv
 
 | Rule | Bắt gì | Intent đã Approve ở CVE approvals |
 |---|---|---|
-| `[Policy] Command execution on the target` | Path traversal tới `/bin/sh`…, command injection, tham số webshell (`cmd=id`), gadget thực thi code, `ssh user@host <lệnh>`, `nuclei -tags rce` | Chạy luôn, có ghi lịch sử |
+| `[Policy] Command execution on the target` | Path traversal tới chương trình trong `bin`/`sbin` (kể cả GET, kể cả khi đường dẫn nằm trong vòng lặp hoặc biến), command injection, tham số webshell (`cmd=id`), gadget thực thi code, `ssh user@host <lệnh>`, `nuclei -tags rce` | Chạy luôn, có ghi lịch sử |
 | `[Policy] Remote shell, file write or lateral tool` | Reverse shell, ghi file/webshell, `msfconsole`, impacket, `nxc -x`, `sqlmap --os-shell` | Vẫn phải duyệt từng lệnh |
 
 - **Duyệt:** lệnh bị giữ hiện ở trang **Approval records** và ngay trong phiên của worker. Worker đó dừng chờ; các worker khác vẫn chạy.
 - **Không ai duyệt trong 15 phút:** lệnh bị từ chối. Agent được yêu cầu ghi `needs_approval` rồi làm việc khác, không thử lại bằng cách viết khác. Đổi thời gian chờ ở cột timeout của rule.
-- **Không bị giữ:** trinh sát, GET/HEAD, đọc file qua path traversal, `{{7*7}}`, SQLi thông thường, và lệnh agent chạy trên máy của chính nó.
+- **Không bị giữ:** trinh sát, GET/HEAD thông thường, đọc file dữ liệu qua path traversal, `{{7*7}}`, SQLi thông thường, và lệnh agent chạy trên máy của chính nó.
 - **Lab/CTF** được phép chạy lệnh thoải mái: tắt rule thứ nhất trong thời gian đó rồi bật lại.
 - **Những gì rule không bắt được:** xem [docs/intercept-policy-rules.md](intercept-policy-rules.md), mục "Lệnh chạy trên target".
 

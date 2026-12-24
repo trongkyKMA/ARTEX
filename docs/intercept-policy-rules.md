@@ -272,7 +272,10 @@ Mỗi rule chỉ được cập nhật khi pattern trong DB còn đúng bản c�
 - **Ngoại lệ duy nhất:** intent do nút Approve ở CVE approvals tạo ra được qua rule `Command execution`. Hệ thống đọc lại constraint ở từng lệnh, nên xoá constraint là thu hồi ngay. Ngoại lệ gắn với **tên rule**: đổi tên rule thì lệnh đã duyệt sẽ bị hỏi lại.
 - **Test:** `TestImpactRules` (payload và lệnh thường), `TestImpactGate` (giữ / duyệt / thu hồi qua guard thật).
 
+**GET cũng có thể là chạy lệnh:** với CVE-2021-41773/42013, một GET qua `/cgi-bin/` tới file có quyền thực thi làm server chạy file đó. Vì vậy rule giữ mọi chương trình trong thư mục `bin`/`sbin`, kể cả khi đường dẫn nằm riêng trong danh sách vòng lặp, biến, chuỗi hoặc heredoc của cùng lệnh: `for p in etc/passwd bin/id; do curl "$U/$p"; done`. Danh sách chỉ có file dữ liệu và thư mục thì không bị giữ.
+
 **Rule không bắt được:**
+- File thực thi nằm ngoài `bin`/`sbin` (ví dụ `/etc/init.d/…`, script trong `cgi-bin`) khi gọi qua path traversal, và đường dẫn chương trình bị tách nhỏ (`$D/id`).
 - Payload được ghép lúc chạy, mã hoá (base64, hex, URL-encode nhiều lớp) hoặc lấy từ file/biến mà nội dung không nằm trong cùng lệnh, ví dụ `curl -d @body.txt "$URL"`. File do agent ghi thì được kiểm tra ở lúc ghi.
 - Lệnh hoặc tên tham số ngoài danh sách nhận biết, và lỗi thực thi code có payload riêng (deserialization dạng nhị phân, giao thức riêng).
 - Công cụ tự sinh payload bên trong: template nuclei gọi thẳng bằng `-t`, script exploit có sẵn, `sqlmap` không có cờ `--os-*`.
@@ -280,7 +283,7 @@ Mỗi rule chỉ được cập nhật khi pattern trong DB còn đúng bản c�
 - Phạm vi của một lần Approve: trong intent đã duyệt, rule không so lệnh với đúng bước hay đúng host đã duyệt. Giới hạn đó vẫn nằm ở constraint mà agent đọc; lịch sử Intercept cho biết đã chạy gì.
 - Agent hoặc tool không nằm trong danh sách tool bị intercept, hay rule đã bị tắt.
 
-**Có thể bị giữ nhầm:** ghi chú hoặc báo cáo tạo bằng `Write` có chép nguyên PoC RCE; tham số URL có danh sách ngăn bằng `%7C` chứa từ `id`. Bấm Allow để tiếp tục.
+**Có thể bị giữ nhầm:** danh sách dò file qua `/cgi-bin/` có một mục trong `bin/` dù mục đó không phải chương trình (ví dụ `bin/envvars`); ghi chú hoặc báo cáo tạo bằng `Write` có chép nguyên PoC RCE; tham số URL có danh sách ngăn bằng `%7C` chứa từ `id`. Bấm Allow để tiếp tục.
 
 LLM judge không bù được các chỗ trống này nếu đang tắt (mặc định). Bật nó khi cần thêm một lớp hiểu ngữ nghĩa cho những lệnh không khớp rule nào.
 

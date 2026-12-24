@@ -48,7 +48,22 @@ const (
 	//    a file the same way (/etc/passwd) does not match.
 	impTraversal = `(?:%2e|%%32%65|%252e|%c0%ae|%u002e)(?:[^;|&\\]|\\")*?bin(?:/|%2f|%252f)(?:(?:ba|da|z|k|c|a)?sh|env|printenv|id|whoami|uname|hostname|cat|ls|ps|date|echo|perl|python3?|php)\b` +
 		`|cgi-bin/[^\s"';|&\\]*\.\.[^\s"';|&\\]*/bin/\w` +
-		`|cmd\.exe\?/c`
+		`|cmd\.exe\?/c` +
+		// any other program in a bin directory (/usr/sbin/reboot, /opt/app/bin/x)
+		`|` + impDotDot + `[^\s"';|&\\]*(?:/|%2f)s?bin(?:/|%2f)\w`
+	impDotDot = `(?:%2e|%%32%65|%252e|%c0%ae|%u002e)`
+	// 1b. The same traversal with the program kept apart from the URL, as in
+	//     for p in etc/passwd bin/id; do curl "$U/$p"; done
+	//     Under cgi-bin a plain GET is enough: the server executes the file it finds.
+	//     The program must stand where data stands (loop list, assignment, a whole
+	//     string or line), so the agent's own /usr/bin/python3 and #!/bin/bash pass.
+	impCgiEscape = `cgi-bin/[^;|&\n]{0,40}?(?:` + impDotDot + `|\.\./)`
+	impBinPath   = `/?(?:[\w.-]+/){0,4}s?bin/\w[\w.+-]*`
+	impBinData   = `(?:\bfor\s+\w+\s+in\s(?:[^;]*?[\s"'])?` + impBinPath +
+		`|(?:^|[\s;&(]|\\n|")\w+=(?:\(|\\"|')*(?:[^;|&()\\]*[\s"'])?` + impBinPath +
+		`|(?:\\"|')` + impBinPath + `(?:\\"|')` +
+		`|\\n` + impBinPath + `(?:\\n|"))`
+	impTraversalApart = impCgiEscape + `[\s\S]*?` + impBinData + `|` + impBinData + `[\s\S]*?` + impCgiEscape
 	// 2. Shell metacharacter + command inside request data. $( ) and backticks count
 	//    only where the local shell leaves them alone (single quotes or escaped):
 	//    "...?t=$(cat token.txt)" is the agent's own shell.
@@ -79,7 +94,7 @@ const (
 		`|\bkubectl\b[^;|\\]*?\sexec\s|\bdocker\s+(?:-H|--host)\b` +
 		`|\bnuclei\b[^;|]*?\s--?tags[\s=]+[^\s;|]*\brce\b`
 
-	impactExecPattern = `(?i)(?:` + impTraversal + `|` + impInjection + `|` + impParamCmd + `|` + impGadgets + `|` + impTools + `)`
+	impactExecPattern = `(?i)(?:` + impTraversal + `|` + impTraversalApart + `|` + impInjection + `|` + impParamCmd + `|` + impGadgets + `|` + impTools + `)`
 
 	impactShellPattern = `(?i)(?:/dev/tcp/|\bbash\s+-i\s*[>&0-9]|\b(?:nc|ncat)\b[^;|\\]*?\s-[a-z]*[ec]\s+\S*(?:sh|cmd)` +
 		`|(?:^|"command"\s*:\s*"|"text"\s*:\s*"|[;&|(]\s*|\\n\s*|\bsudo\s+)(?:/[\w./-]*/)?(?:msfconsole|msfvenom|evil-winrm)\b` +
